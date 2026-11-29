@@ -1,0 +1,1258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Replay · Bank transfers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* LAYOUT: header (which recording, legend) · the scene, read left to right (clients → workers →
+   connections → Postgres), with a transfer's story on the right when a dot is clicked · the player. */
+:root{
+  --bg:#f4f6f9;--panel:#ffffff;--ink:#121b24;--mute:#5d6977;--line:#d9e0e7;--soft:#edf1f5;
+  --accent:#2457d6;--accent-t:#dbe5fb;--wait:#c98a00;--wait-t:#fff1cc;
+  --ok:#17804a;--ok-t:#dcf1e5;--bad:#c8312b;--bad-t:#fbe2df;--refused:#7b55c7;--move:#8793a1;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1217;--panel:#151c23;--ink:#e6ecf2;--mute:#98a5b3;--line:#29343f;--soft:#1b242d;
+  --accent:#7ea3ff;--accent-t:#1f2f52;--wait:#f0c24b;--wait-t:#3a2f12;
+  --ok:#43c383;--ok-t:#15301f;--bad:#ff6d62;--bad-t:#3c1c1a;--refused:#b394ff;--move:#6f7c8a;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);display:grid;
+  grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
+/* fixed height: the scene below must not jump when the sentence changes */
+#now{margin:10px 18px 0;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;
+  padding:8px 14px;font-size:15px;line-height:1.45;height:66px;overflow:hidden}
+#now.wait{border-left-color:var(--wait)}
+#now .l{display:block}
+#now .i{white-space:nowrap;margin-right:18px}
+#now b.w{color:var(--wait)}
+code,.mono{font-family:var(--mono)}
+header{display:flex;flex-direction:column;gap:7px;padding:10px 18px 9px;border-bottom:1px solid var(--line);background:var(--panel)}
+header .row{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+header .race{margin-left:auto;color:var(--accent);font-weight:600;text-decoration:none;font-size:13.5px;white-space:nowrap}
+header h1{font-size:17px;margin:0;font-weight:700;white-space:nowrap}
+header .what{color:var(--mute);font-size:13.5px}
+/* where this recording comes from: when, which code, checked or not; and "record again" */
+.prov{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12.5px;color:var(--mute)}
+.prov code{font-size:12px;color:var(--ink)}
+.prov .ok{color:var(--ok);font-weight:600}.prov .bad{color:var(--bad);font-weight:600}
+.prov abbr{text-decoration:underline dotted;cursor:help}
+#again{font:600 12.5px var(--sans);border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:7px;padding:3px 10px;cursor:pointer}
+#again:disabled{cursor:wait;opacity:.7}
+#againErr{margin:2px 0 0;max-height:120px;overflow:auto;font:11.5px/1.4 var(--mono);color:var(--bad);white-space:pre-wrap}
+select{font:500 13.5px var(--sans);background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:340px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--mute);margin-left:auto}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+main{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);min-height:0;overflow:hidden}
+#scene{width:100%;height:100%;display:block;cursor:default}
+#story{width:380px;border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:14px 16px 24px;display:none}
+#story.on{display:block}
+#story h2{font-size:16px;margin:0 0 2px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+#story .sub{color:var(--mute);font-size:13px;margin-bottom:10px}
+#story .x{border:0;background:none;color:var(--mute);font-size:20px;cursor:pointer;line-height:1}
+.phasebar{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:6px 0 4px;background:var(--soft)}
+.phasebar span{height:100%}
+.steps{list-style:none;margin:10px 0 0;padding:0}
+.steps li{display:grid;grid-template-columns:12px 1fr auto;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.steps li i{width:10px;height:10px;border-radius:50%;margin-top:5px}
+.steps .d{font:500 12.5px var(--mono);text-align:right;white-space:nowrap}
+.steps .h{grid-column:2/4;color:var(--mute);font-size:12.5px}
+.steps li.long{background:var(--wait-t);border-radius:6px;padding-inline:6px}
+.steps a{color:var(--accent);cursor:pointer;text-decoration:underline}
+#story .big{font-size:15.5px;margin:4px 0 2px}
+#story details{margin-top:14px;font-size:13px}
+#story summary{cursor:pointer;color:var(--mute)}
+.steps.fine li{font-size:12.5px;padding:3px 0}
+.scale{margin-top:12px;font-size:12.5px;color:var(--mute);background:var(--soft);border-radius:8px;padding:8px 10px}
+footer{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);background:var(--panel)}
+button.b{font:600 14px var(--sans);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:7px 14px;cursor:pointer;min-width:84px}
+.steps-btn{display:flex;gap:6px}
+.steps-btn button.b{min-width:0;padding:7px 10px;font-size:13px}
+button.b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:7px 10px;font:600 13px var(--sans);color:var(--mute);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+.seg button small{display:block;font:400 10.5px var(--mono);opacity:.8}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.scrub{position:relative;height:40px}
+.scrub canvas{position:absolute;inset:0;width:100%;height:100%}
+#cursor{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);pointer-events:none}
+.scrub input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+/* key moments of a small case: numbered marks on the timeline, the sentence goes in #now */
+#moments{position:absolute;inset:0;pointer-events:none}
+#moments i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);opacity:.45}
+#moments button{position:absolute;top:50%;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;padding:0;
+  border:2px solid var(--accent);background:var(--panel);color:var(--accent);font:700 12.5px var(--sans);cursor:pointer;pointer-events:auto}
+#moments button.on,#now .mn{background:var(--accent);color:#fff}
+#now.moment{border-left-color:var(--accent);background:var(--accent-t)}
+#now .mn{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font:700 12.5px var(--sans);margin-right:6px}
+#mnext{border-color:var(--accent);color:var(--accent)}
+#clock{font:500 13px var(--mono);color:var(--mute);white-space:nowrap;text-align:right;min-width:150px}
+</style>
+</head>
+<body>
+<header>
+ <div class="row">
+  <h1>Replay</h1>
+  <select id="pick" aria-label="Recording"></select>
+  <div class="prov"><span id="prov"></span>
+    <button id="again" title="Runs this case again on your code as it is now: real API servers, real Postgres (its tables are reset), then the same checks. Takes a few seconds.">↻ Record again on my code</button></div>
+  <a class="race" href="/race">Scale: races →</a>
+ </div>
+ <div class="row">
+  <span class="what" id="what">Loading…</span>
+  <div class="legend">
+    <span><i style="background:var(--move)"></i>on the way</span>
+    <span><i style="background:var(--accent)"></i>working</span>
+    <span><i style="background:var(--wait)"></i>waiting in a queue</span>
+    <span><i style="background:var(--ok)"></i>done</span>
+    <span><i style="background:var(--refused)"></i>refused (not enough money)</span>
+    <span><i style="background:var(--bad)"></i>failed or no answer</span>
+  </div>
+ </div>
+ <pre id="againErr" hidden></pre>
+</header>
+<div id="now" aria-live="polite"></div>
+<main>
+  <canvas id="scene" role="img" aria-label="Each dot is one transfer moving from the clients, through a worker thread and a database connection, to the account rows in Postgres, and back."></canvas>
+  <aside id="story" aria-live="polite"></aside>
+</main>
+<footer>
+  <button class="b primary" id="play">Play</button>
+  <div class="steps-btn"><button class="b" id="mnext" title="Jump to the next key moment and pause (m)">next moment ▶</button><button class="b" id="prev" title="Previous event (,)">◀ step</button><button class="b" id="next" title="Next event: one real thing happens (.)">step ▶</button></div>
+  <div class="seg" role="group" aria-label="Speed" id="speeds"></div>
+  <div class="scrub"><canvas id="tl"></canvas><div id="cursor"></div><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time"><div id="moments"></div></div>
+  <span id="clock"></span>
+</footer>
+
+<script>
+const $ = s => document.querySelector(s);
+const SPEEDS = [[1/1000, "×1/1000", "1 ms = 1 s"], [1/100, "×1/100", ""], [1/10, "×1/10", ""], [1, "×1", "real"]];
+const THREADS = 40;
+const FIRST = ("Nina Tom Lea Omar Sara Hugo Maya Liam Zoe Noah Ines Ethan Jade Yanis Emma Lucas Chloe Adam Lina Sami " +
+  "Rose Paul Mila Theo Anna Leo Iris Nils Eva Malo Lou Gabe Ada Ravi Nora Ben Elsa Ivan Luna Max Yara Dan Ella Karim " +
+  "Jana Felix Dina Oscar Mira Raph Tara Igor Lola Amir Nell Hana Jules Kemal Lise Marc Nadia Otto Pia Remi Sofia Teo " +
+  "Uma Vic Wendy Xavi Yoni Zara Abel Bea Cyril Dora Eli Fanny Gil Hela Ilan Joy Kim Lior Maud Nour Olga Pablo Quinn " +
+  "Rita Selma Tal Ugo Vera Wael Yael Ziv Aria Boris Cleo").split(" ");
+let D = null;                           // the prepared recording
+let T = 0, playing = false, speed = 1/100, lastFrame = 0, snap = true, sel = null, hover = null;
+let L = null;                           // layout
+let C = {};                             // colors, read from CSS
+const disp = new Map();                 // transfer id -> displayed {x, y}
+
+function readColors() {
+  const s = getComputedStyle(document.documentElement), v = n => s.getPropertyValue("--" + n).trim();
+  for (const n of ["bg", "panel", "ink", "mute", "line", "soft", "accent", "accent-t", "wait", "wait-t", "ok", "bad", "bad-t",
+                   "refused", "move"]) C[n] = v(n);
+}
+readColors();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); drawTimeline(); });
+
+/* ---------- the recording, prepared for playback ---------- */
+
+function prepare(tr) {
+  const meta = tr.meta, A = meta.accounts;
+  // Time 0 = a moment before the first transfer leaves (older recordings start a few ms earlier).
+  const off = Math.min(...tr.transfers.map(x => x.events[0][0])) - 0.3;
+  if (off > 0) for (const x of tr.transfers) for (const e of x.events) e[0] = +(e[0] - off).toFixed(3);
+  const W = [...tr.workers].sort((a, b) => a.port - b.port || a.worker - b.worker);
+  const wi = new Map(W.map((w, i) => [w.port + "-" + w.worker, i]));
+  const workers = W.map((w, i) => ({ i, port: w.port, pid: w.worker, pooled: w.pooled, poolMax: w.pool_max || 0,
+    th: new Map(), pg: new Map(), connSlots: w.pooled ? (w.pool_max || 0) : 0,
+    server: [...new Set(W.map(x => x.port))].indexOf(w.port) }));
+  // People, not ids: the recording names its people (a small case: everyone; a big run: Alice, Bob,
+  // Carol), and every other account gets its own first name. Their rows always show, in id order.
+  const people = new Map(Object.entries(meta.people || {}).map(([id, n]) => [+id, n]));
+  const name = id => {
+    if (people.has(id)) return people.get(id);
+    const k = id - (A.A ?? 0);
+    return FIRST[k % 100] + " " + "ABCDEFGHIJ"[Math.floor(k / 100) % 10] + ".";
+  };
+  const pinned = [...people.keys()].sort((a, b) => a - b);
+  const fixed = id => people.has(id);
+  const sc = meta.scenario || null;
+  // How a transfer is called on screen: #5 in a big run; in a small case the person who pays
+  // ("Nina"), or "Carol → Lea" when one person pays several or a payer is also paid.
+  // A read (GET /accounts, case 8) is named after who reads: "Bob".
+  const pays = tr.transfers.filter(x => x.kind !== "read");
+  const payers = pays.map(x => x.sender), paid = new Set(pays.map(x => x.receiver));
+  const oneEach = new Set(payers).size === payers.length && !payers.some(p => paid.has(p));
+  const tag = o => o.read ? o.reader : sc && sc.tags ? sc.tags[o.id - 1] : !sc ? `#${o.id}` : oneEach ? name(o.s) : `${name(o.s)} → ${name(o.r)}`;
+  const ts = [], grants = [];
+  for (const x of tr.transfers) {
+    const ev = x.events;
+    const first = k => { const e = ev.find(e => e[1] === k); return e ? e[0] : null; };
+    const last = k => { for (let i = ev.length - 1; i >= 0; i--) if (ev[i][1] === k) return ev[i][0]; return null; };
+    const o = { id: x.id, client: x.client, port: x.port, code: x.code, s: x.sender, r: x.receiver, amt: x.amount,
+      w: wi.has(x.port + "-" + x.pid) ? wi.get(x.port + "-" + x.pid) : -1, sql: [], locks: [], ev,
+      read: x.kind === "read", reader: x.reader, acct: x.account, seen: x.seen, dbId: x.db_id };
+    o.send = first("send"); o.answer = last("answer"); o.arrive = first("arrive");
+    o.thread = first("thread"); o.threadEnd = last("thread_end");
+    o.cw = first("conn_wait") ?? first("connect"); o.cg = first("conn_got") ?? first("connect_end");
+    o.cb = last("conn_back") ?? last("conn_close"); o.timeout = first("conn_timeout");
+    o.commit = last("commit") ?? last("rollback"); o.commitEnd = last("commit_end") ?? last("rollback_end");
+    o.rolledBack = last("rollback") != null && !(last("commit") > last("rollback")); o.done = first("done");
+    o.crash = first("crash"); o.pgGone = first("pg_gone");   // power cut: worker killed / Postgres dropped it
+    if (o.w >= 0) {
+      const wk = workers[o.w], th = ev.find(e => e[1] === "thread"), pg = ev.find(e => e[1] === "conn_got" || e[1] === "connect_end");
+      if (th) { if (!wk.th.has(th[2].th)) wk.th.set(th[2].th, wk.th.size); o.ts = wk.th.get(th[2].th); }
+      if (pg && wk.pooled) {
+        if (!wk.pg.has(pg[2].pg)) wk.pg.set(pg[2].pg, wk.pg.size);
+        o.cs = wk.pg.get(pg[2].pg); wk.connSlots = Math.max(wk.connSlots, o.cs + 1);
+      }
+    }
+    let open = null;
+    for (const e of ev) {
+      if (e[1] === "sql") open = { s: e[0], ...e[2] };
+      else if (e[1] === "sql_end" && open) { open.e = e[0]; o.sql.push(open); open = null; }
+    }
+    o.hasLock = o.sql.some(q => q.op === "lock");
+    // Step 5, a double click: the INSERT of the second one hits the UNIQUE key, ROLLBACK ("stop"),
+    // then it reads the first one's transfer with a new connection and answers like it.
+    const ins = o.sql.find(q => q.op === "insert"), rb = ins && o.crash == null && ev.find(e => e[1] === "rollback" && e[0] >= ins.e);
+    o.stop = rb ? rb[0] : null; o.stopEnd = rb ? (ev.find(e => e[1] === "rollback_end" && e[0] >= rb[0]) || [null])[0] : null;
+    if (ins && o.stop != null) ins.taken = true;
+    o.wrote = !!ins && o.stop == null && !o.rolledBack && o.crash == null;     // its own line is in transfers
+    // Postgres frees the rows during the commit: held for sure from "granted" to "commit sent",
+    // the first COMMIT or ROLLBACK after the grant. A killed worker never commits: the rows stay
+    // locked until Postgres drops its connection.
+    const after = (k, t) => (ev.find(e => e[1] === k && e[0] >= t) || [null])[0];
+    for (const q of o.sql) if (q.op === "lock") {
+      q.until = q.s;                                    // when the wait ended (= s: no wait)
+      const free = after("commit", q.e) ?? after("rollback", q.e) ?? o.cb ?? o.threadEnd ?? o.pgGone;
+      const freeEnd = after("commit_end", q.e) ?? after("rollback_end", q.e) ?? o.cb ?? o.threadEnd ?? o.pgGone;
+      const g = { o, q, acct: q.acct, start: q.s, granted: q.e, free, freeEnd };
+      grants.push(g); o.locks.push(g);
+    }
+    ts.push(o);
+  }
+  // No pool: a connection lives from "connect" to "close"; give it the first free slot of its worker.
+  for (const wk of workers) if (!wk.pooled) {
+    const mine = ts.filter(o => o.w === wk.i && o.cw != null).sort((a, b) => a.cw - b.cw);
+    const busyUntil = [];
+    for (const o of mine) {
+      let k = busyUntil.findIndex(t => t <= o.cw);
+      if (k < 0) { k = busyUntil.length; busyUntil.push(0); }
+      busyUntil[k] = o.cb ?? o.threadEnd ?? o.answer; o.cs = k;
+    }
+    wk.connSlots = Math.max(1, busyUntil.length);
+  }
+  // Who held the row we waited for: whoever was granted it just before us, if not committed yet.
+  const by = new Map();
+  for (const g of grants) (by.get(g.acct) || by.set(g.acct, []).get(g.acct)).push(g);
+  for (const gs of by.values()) {
+    gs.sort((a, b) => a.granted - b.granted);
+    for (let i = 1; i < gs.length; i++) {
+      const prev = gs[i - 1], g = gs[i];
+      if (prev.freeEnd > g.start) { g.q.until = Math.min(g.q.e, prev.freeEnd); g.q.holder = prev.o; }
+    }
+  }
+  for (const o of ts) o.marks = marks(o);
+  for (const o of ts) if (o.crash != null && o.w >= 0) workers[o.w].killed = o.crash;
+  // Each account other than Alice, Bob, Carol gets a row only while a transfer uses it: from its first
+  // SQL on that account until the transfer gives its connection back. Rows reuse free places.
+  const eps = [];
+  for (const o of ts) {
+    o.home = o.locks.length ? o.locks[0].acct : o.read ? o.acct : o.s;           // where the dot sits while it writes
+    const end = o.cb ?? o.threadEnd ?? o.answer, seen = new Set();
+    for (const q of o.sql) {
+      const uses = q.op === "lock" || ((q.op === "read" || q.op === "update") && !o.hasLock);
+      if (uses && q.acct != null && !seen.has(q.acct) && !fixed(q.acct)) { seen.add(q.acct); eps.push({ a: q.acct, s: q.s, e: end }); }
+    }
+  }
+  const merged = [], byAcct = new Map();
+  for (const e of eps) (byAcct.get(e.a) || byAcct.set(e.a, []).get(e.a)).push(e);
+  for (const list of byAcct.values()) {
+    list.sort((x, y) => x.s - y.s);
+    let cur = null;
+    for (const e of list) { if (cur && e.s <= cur.e) cur.e = Math.max(cur.e, e.e); else merged.push(cur = { ...e }); }
+  }
+  merged.sort((x, y) => x.s - y.s);
+  const slotEnd = [];
+  for (const e of merged) {
+    let k = slotEnd.findIndex(t => t <= e.s);
+    if (k < 0) { k = slotEnd.length; slotEnd.push(0); }
+    slotEnd[k] = e.e; e.slot = k;
+  }
+  // A pool opens connections as it needs them (min_size 2 at start): a slot exists from its first use.
+  for (const wk of workers) wk.firstUse = [];
+  for (const o of ts) if (o.w >= 0 && o.cs != null && o.cg != null) {
+    const f = workers[o.w].firstUse; f[o.cs] = Math.min(f[o.cs] ?? Infinity, o.cg);
+  }
+  for (const o of ts) o.sameAs = o.code === 201 && !o.wrote && !o.read ? ts.find(p => p !== o && p.wrote && p.dbId === o.dbId) : null;
+  const written = ts.filter(o => o.code === 201 && o.wrote)
+    .map(o => ({ t: o.commitEnd ?? (o.sql.length ? o.sql[o.sql.length - 1].e : o.done), o })).sort((a, b) => a.t - b.t);
+  const duration = Math.max(...ts.map(o => Math.max(o.answer ?? 0, o.pgGone ?? 0)));
+  const times = [...new Set(ts.flatMap(o => o.marks.map(m => m.t)))].sort((a, b) => a - b);
+  const transactions = ts.some(o => o.commit != null || o.hasLock);   // a killed transfer locked, never committed
+  const threadsUsed = Math.max(1, ...workers.map(w => w.th.size));
+  // The transfers table: every transfer written down (done or refused), in the order Postgres saved them.
+  const saved = ts.filter(o => (o.code === 201 || o.code === 422) && o.wrote)
+    .map(o => ({ t: o.commitEnd ?? o.sql.filter(q => q.op === "insert").pop().e, o })).sort((a, b) => a.t - b.t);
+  // Balances, from the starting amounts (in the recording) and every completed transfer at its COMMIT.
+  // Only for code with transactions: the naive code overwrites balances, so they are not what it says.
+  const start = new Map(Object.entries(meta.start || {}).map(([id, c]) => [+id, c]));
+  const startBal = id => start.get(id) ?? meta.start_default ?? 0;
+  // Pool: a transfer that got its connection only when another one gave one back really waited.
+  for (const o of ts) if (o.w >= 0 && workers[o.w].pooled && o.cw != null && o.cg != null) {
+    let best = null;
+    for (const p of ts) if (p !== o && p.w === o.w && p.cb != null && p.cb >= o.cw && p.cb <= o.cg && (!best || p.cb > best.cb)) best = p;
+    o.connHolder = best;
+  }
+  const moves = new Map();
+  for (const { t, o } of written) for (const [a, d] of [[o.s, -o.amt], [o.r, o.amt]]) {
+    const l = moves.get(a) || moves.set(a, []).get(a);
+    l.push({ t, v: (l.length ? l[l.length - 1].v : startBal(a)) + d });
+  }
+  const balance = (a, t) => { const l = moves.get(a); if (!l) return [startBal(a), -Infinity];
+    const k = upper(l, t); return k ? [l[k - 1].v, l[k - 1].t] : [startBal(a), -Infinity]; };
+  // A balance written inside a transaction is a draft: only that transfer sees it. At COMMIT it
+  // becomes the balance; at a ROLLBACK, or when Postgres drops a killed worker, it is thrown away.
+  const drafts = [];
+  for (const o of ts) for (const q of o.sql) if (q.op === "update" && o.hasLock && q.acct != null && q.e != null) {
+    const kept = o.code === 201 && !o.rolledBack;
+    const end = kept ? o.commitEnd : (o.pgGone ?? o.commitEnd ?? o.cb ?? o.answer);
+    if (end != null) drafts.push({ a: q.acct, o, from: q.e, end, d: q.acct === o.s ? -o.amt : o.amt, kept });
+  }
+  const D2 = { tr, meta, A, sc, workers, ts, name, tag, pinned, fixed, written, saved, balance, startBal, duration, times, drafts,
+           transactions, episodes: merged, grants, slots: slotEnd.length, threadsUsed, byId: new Map(ts.map(o => [o.id, o])),
+           servers: [...new Set(W.map(w => w.port))] };
+  D2.moments = sc ? findMoments(D2, sc.moments) : [];
+  return D2;
+}
+
+/* ---------- key moments of a small case (their sentences come from scenarios.py) ---------- */
+
+// For each kind: when it happened in this recording, the transfer it is about, and the words that
+// fill the sentence. See scenarios.py for the list of kinds.
+function findMoments(D, list) {
+  const { ts, grants, written, saved, name, tag } = D;
+  const byT = (a, b) => a.t - b.t;
+  const peak = (items, s, e) => {             // when the most items overlap: [time, how many, items then]
+    let best = [null, 0];
+    for (const x of items) {
+      const t = s(x), n = items.filter(y => s(y) <= t && t < e(y)).length;
+      if (n > best[1] || (n === best[1] && t < best[0])) best = [t, n];
+    }
+    return best;
+  };
+  const waits = grants.filter(g => g.q.until > g.q.s && g.q.holder);
+  const conn = ts.filter(o => o.connHolder);
+  const holderAt = (acct, t) => (grants.find(g => g.acct === acct && g.granted <= t && t < g.freeEnd) || {}).o;
+  // A wait is visible once the holder has the row (the request may leave a hair before the grant).
+  const waitFrom = g => Math.max(g.q.s, (grants.find(h => h.o === g.q.holder && h.acct === g.acct) || {}).granted ?? g.q.s);
+  const find = {
+    thread() {
+      const xs = ts.filter(o => o.thread != null), [t, n] = peak(xs, o => o.thread, o => o.threadEnd ?? Infinity);
+      const o = xs.find(o => o.thread === t);
+      return o && { t, o, who: tag(o), n };
+    },
+    lock() {
+      const o = ts.filter(o => o.locks.length).sort((a, b) => a.locks[0].granted - b.locks[0].granted)[0];
+      if (!o) return null;
+      const rows = o.locks.map(g => name(g.acct) + "'s");
+      return { t: o.locks[0].granted, o, who: tag(o), row: name(o.locks[0].acct),
+               rows: rows.length > 1 ? `${rows.slice(0, -1).join(", ")} and ${rows.at(-1)} rows` : `${rows[0]} row` };
+    },
+    wait() {
+      const g = [...waits].sort((a, b) => waitFrom(a) - waitFrom(b))[0];
+      return g && { t: waitFrom(g), o: g.o, who: tag(g.o), holder: tag(g.q.holder), row: name(g.acct) };
+    },
+    handoff() {
+      const g = [...waits].sort((a, b) => a.q.until - b.q.until)[0];      // at its grant: the padlock is closed again
+      return g && { t: g.granted, o: g.o, who: tag(g.o), holder: tag(g.q.holder), row: name(g.acct) };
+    },
+    queue() {
+      // the longest line, counted once the row is really held by someone
+      const [t0] = peak(waits, g => g.q.s, g => g.q.until), g = waits.find(g => g.q.s === t0);
+      if (!g) return null;
+      const t = Math.max(t0, Math.min(...grants.filter(x => x.acct === g.acct).map(x => x.granted)));
+      const n = waits.filter(w => w.acct === g.acct && w.q.s <= t && t < w.q.until).length, h = holderAt(g.acct, t);
+      return { t, o: g.o, n, row: name(g.acct), holder: h ? tag(h) : "" };
+    },
+    commit() { const w = written[0]; return w && { t: w.t, o: w.o, who: tag(w.o), to: name(w.o.r) }; },
+    last() { const w = written.at(-1); return w && { t: w.t, o: w.o, who: tag(w.o), to: name(w.o.r) }; },
+    refused() {
+      const w = saved.find(w => w.o.code === 422);
+      return w && { t: w.t, o: w.o, who: tag(w.o), needs: eur(w.o.amt) };
+    },
+    connwait() {
+      const [t, n] = peak(conn, o => o.cw, o => o.cg), o = conn.find(o => o.cw === t);
+      return o && { t, o, n, pool: D.workers[o.w].poolMax };
+    },
+    conngot() {
+      const o = [...conn].sort((a, b) => a.cg - b.cg)[0];
+      return o && { t: o.cg, o, who: tag(o), holder: tag(o.connHolder) };
+    },
+    update() {
+      const o = ts.find(o => o.sql.some(q => q.op === "update")), q = o && o.sql.find(q => q.op === "update");
+      return o && { t: q.e, o, who: tag(o), row: name(q.acct) };
+    },
+    crash() { const o = ts.find(o => o.crash != null); return o && { t: o.crash, o, who: tag(o) }; },
+    gone() { const o = ts.find(o => o.pgGone != null); return o && { t: o.pgGone, o, who: tag(o) }; },
+    end() {
+      const o = [...ts].sort((a, b) => (b.answer ?? 0) - (a.answer ?? 0))[0], r = ts.find(o => o.read);
+      return o && { t: o.answer, o, done: ts.filter(o => o.code === 201).length, refused: ts.filter(o => o.code === 422).length,
+                    seen: r && r.seen != null ? eur(r.seen) : "" };
+    },
+    checked() {                                 // step 5: every transfer has looked its key up
+      const ends = ts.map(o => (o.sql.find(q => q.op === "lookup") || {}).e).filter(t => t != null);
+      return ends.length > 1 ? { t: Math.max(...ends), o: ts[0] } : null;
+    },
+    unique() {                                  // a double click stopped by the UNIQUE key
+      const o = ts.find(o => o.stop != null);
+      return o && { t: o.stop, o, who: tag(o), holder: o.sameAs ? tag(o.sameAs) : "" };
+    },
+    replay() {                                  // …which then finds the first one's transfer
+      const o = ts.find(o => o.stop != null), q = o && o.sql.find(q => q.op === "lookup" && q.s > o.stop);
+      return q && { t: q.e, o, who: tag(o), holder: o.sameAs ? tag(o.sameAs) : "" };
+    },
+    read() {                                    // shown once a draft of that row is there, if it is
+      const o = ts.find(o => o.read), q = o && o.sql.find(q => q.op === "read");
+      if (!q) return null;
+      const dr = D.drafts.find(d => d.a === q.acct && d.from < q.e && d.end > q.s);
+      return { t: dr ? Math.max(q.s, dr.from) : q.s, o, who: tag(o), row: name(q.acct), seen: o.seen != null ? eur(o.seen) : "?" };
+    },
+  };
+  const ids = new Map([...D.pinned].map(id => [name(id), id]));
+  const out = [];
+  for (const [kind, sentence] of list) {
+    const m = find[kind] && find[kind]();
+    if (!m || m.t == null) continue;            // did not happen in this recording: no marker
+    m.text = sentence.replace(/\{bal:([^}]+)\}/g, (_, n) => ids.has(n) ? eur(D.balance(ids.get(n), m.t)[0]) : n)
+                     .replace(/\{(\w+)\}/g, (_, k) => m[k] ?? "");
+    m.kind = kind;
+    out.push(m);
+  }
+  out.sort(byT);
+  // Two moments at the same instant (Tom asked for the row before Nina got it): 1 µs apart, so each
+  // has its own stop. The scene is the same; the sentence changes.
+  for (let i = 1; i < out.length; i++) if (out[i].t <= out[i - 1].t) out[i].t = out[i - 1].t + 0.001;
+  return out;
+}
+
+// Where a transfer is, as a list of (time, state) marks: a state lasts until the next mark.
+function marks(o) {
+  const m = [], add = (t, st, d) => { if (t != null && st) m.push({ t, st, ...(d || {}) }); };
+  add(o.send, "toWorker");
+  add(o.arrive, "waitThread");
+  add(o.thread, "inThread");
+  for (const e of o.ev)                         // every connection taken and given back (step 5: two)
+    add(e[0], { conn_wait: "waitConn", connect: "waitConn", conn_got: "inConn", connect_end: "inConn",
+                conn_back: "inThread", conn_close: "inThread" }[e[1]]);
+  add(o.timeout, "inThread");
+  for (const q of o.sql) {
+    if (q.op === "lookup") add(q.s, "lookup", { again: o.stop != null && q.s > o.stop });
+    else if (q.op === "lock") {
+      if (q.until > q.s) add(q.s, "waitRow", { acct: q.acct, holder: q.holder });
+      add(q.until, "atRow", { acct: q.acct });
+    } else if ((q.op === "read" || q.op === "update") && !o.hasLock) add(q.s, "atRow", { acct: q.acct, op: q.op });
+    else add(q.s, "writing", { op: q.op, acct: q.acct, taken: q.taken });
+  }
+  add(o.stop, "commit", { rb: true });
+  add(o.stopEnd, "inConn");
+  add(o.commit, "commit");
+  add(o.commitEnd, "inConn");
+  add(o.threadEnd, "leaving");
+  add(o.done, "toClient");
+  add(o.crash, "crashed");
+  add(o.answer, "answered");
+  return m.sort((a, b) => a.t - b.t);         // stable: equal times keep their logical order
+}
+
+function markAt(o, t) {
+  const m = o.marks;
+  let i = 0;
+  while (i + 1 < m.length && m[i + 1].t <= t) i++;
+  return m[i];
+}
+function stateAt(o, t, fade) {
+  if (o.send == null || t < o.send || t > (o.answer ?? o.send) + fade) return null;
+  const m = o.marks;
+  let i = 0;
+  while (i + 1 < m.length && m[i + 1].t <= t) i++;
+  return { ...m[i], next: m[i + 1] ? m[i + 1].t : null };
+}
+
+/* ---------- layout ---------- */
+
+const scene = $("#scene"), ctx = scene.getContext("2d");
+
+function layout() {
+  const dpr = devicePixelRatio || 1, r = scene.getBoundingClientRect();
+  scene.width = Math.round(r.width * dpr); scene.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!D) return;
+  // A small case fills a fraction of the height: build it once, then again moved down so the
+  // picture sits in the middle instead of hanging at the top.
+  const first = build(r.width, r.height, 0);
+  L = D.sc ? build(r.width, r.height, Math.max(0, (r.height - 18 - first.bottom) * 0.4)) : first;
+  snap = true;
+}
+function build(W, H, dy) {
+  const pad = 18, gap = 22, top = 74 + dy;
+  const usable = W - 2 * pad - 3 * gap;
+  const cw = [0.11, 0.26, 0.21, 0.42].map(f => f * usable);
+  const xs = [pad]; for (let i = 1; i < 4; i++) xs.push(xs[i - 1] + cw[i - 1] + gap);
+  const col = i => ({ x: xs[i], w: cw[i], y: top, h: H - 74 - pad });
+  const L2 = { W, H, cols: [0, 1, 2, 3].map(col), top, dy };
+
+  // A small case has room: everything bigger (dots, threads, rows, phones).
+  const small = !!D.sc;
+  // clients: a grid of small phones
+  const nC = D.meta.clients, cc = L2.cols[0], pc0 = small ? 24 : 15;
+  const per = Math.max(1, Math.floor(cc.w / pc0)), cell = Math.min(pc0, cc.w / per);
+  L2.client = i => ({ x: cc.x + (i % per) * cell + cell / 2, y: cc.y + 14 + Math.floor(i / per) * cell + cell / 2 });
+  L2.clientCell = cell;
+
+  // one band per worker, shared by the workers column and the connections column
+  const nW = D.workers.length, bandGap = 12, wc = L2.cols[1], tcols = Math.min(10, D.threadsUsed), trows = Math.ceil(D.threadsUsed / tcols);
+  const fitH = (cc.h - (nW - 1) * bandGap) / nW;
+  const tcell = Math.max(6, Math.min(small ? 30 : 18, (fitH - 60) / trows, (wc.w * 0.5) / (small ? Math.max(tcols, 5) : 10)));
+  const bandH = Math.min(fitH, Math.max(small ? 150 : 110, 30 + trows * tcell + 44));   // room under the threads for long queues
+  L2.band = D.workers.map((wk, i) => ({ y: cc.y + i * (bandH + bandGap), h: bandH }));
+  const r0 = Math.max(2.5, Math.min(small ? 6.5 : 4.5, tcell / 3.4));
+  L2.r = r0;
+
+  // a worker: waiting room on the left, its 40 threads on the right
+  L2.worker = L2.band.map(b => {
+    const gx = wc.x + wc.w - 12 - tcols * tcell, gy = b.y + (small ? 48 : 26);     // small: room for a label above
+    return { x: wc.x, y: b.y, w: wc.w, h: b.h, gx, gy, cell: tcell, qx: gx - 12, qy: gy + r0, qleft: wc.x + 14 };
+  });
+  L2.thread = (w, k) => { const g = L2.worker[w]; return { x: g.gx + (k % tcols) * tcell + tcell / 2, y: g.gy + Math.floor(k / tcols) * tcell + tcell / 2 }; };
+
+  // a worker's connections: waiting line on the left, its pool slots on the right
+  const pc = L2.cols[2];
+  L2.pool = D.workers.map((wk, i) => {
+    const b = L2.band[i], n = Math.max(1, wk.connSlots), pcols = Math.min(10, n), prows = Math.ceil(n / pcols);
+    const pcell = Math.max(7, Math.min(small ? 32 : 22, (b.h - 34) / prows, (pc.w * 0.55) / pcols));
+    const gx = pc.x + pc.w - 12 - pcols * pcell, gy = b.y + (small ? 48 : 26);
+    return { x: pc.x, y: b.y, w: pc.w, h: b.h, gx, gy, cell: pcell, cols: pcols, n, qx: gx - 12, qy: gy + r0, qleft: pc.x + 14 };
+  });
+  L2.conn = (w, k) => { const g = L2.pool[w]; return { x: g.gx + (k % g.cols) * g.cell + g.cell / 2, y: g.gy + Math.floor(k / g.cols) * g.cell + g.cell / 2 }; };
+
+  // Postgres: the accounts table (Alice, Bob, Carol, then the rows in use) and the ledger table
+  // rows stay readable (≥ 15 px): beyond what fits, the last row gathers "+ N more accounts in use"
+  const gc = L2.cols[3], rowsTop = gc.y + (small ? 54 : 30), avail = gc.h * 0.6 - 30;
+  const P = D.pinned.length, nRows = Math.min(P + D.slots, Math.max(P + 1, Math.floor(avail / 15)));
+  const rowH = Math.max(15, Math.min(small ? 38 : 28, avail / nRows));
+  L2.moreRow = P + D.slots > nRows ? nRows - 1 : null;     // index of the "+ N more" row, if needed
+  L2.rows = { x: gc.x, w: gc.w, top: rowsTop, h: rowH, n: nRows, lockX: gc.x + Math.max(gc.w * 0.7, 240), x0: gc.x + 190 };
+  L2.rowY = i => rowsTop + i * rowH + rowH / 2;
+  const ledTop = rowsTop + nRows * rowH + 34;
+  L2.ledger = { x: gc.x, y: ledTop, w: gc.w, h: gc.y + gc.h - ledTop - 26 };
+  L2.moneyY = gc.y + gc.h - 8;
+  if (small) {                                     // the table as tall as its lines, the total right under it
+    L2.ledger.h = Math.min(L2.ledger.h, 30 + D.ts.length * 18);
+    L2.moneyY = ledTop + L2.ledger.h + 16;
+  }
+  L2.bottom = Math.max(L2.moneyY + 8, ...L2.band.map(b => b.y + b.h));
+  return L2;
+}
+new ResizeObserver(() => { layout(); draw(); }).observe(scene);
+
+/* ---------- where each dot goes ---------- */
+
+function place(o, s, queues) {
+  const lerp = (a, b, p) => ({ x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p });
+  const prog = () => s.next == null ? 1 : Math.max(0, Math.min(1, (T - s.t) / Math.max(1e-6, s.next - s.t)));
+  const cl = L.client(o.client), w = o.w >= 0 ? L.worker[o.w] : null;
+  const entry = w ? { x: w.x + 6, y: w.qy } : { x: L.cols[1].x, y: L.cols[1].y + 30 };
+  const q = (key, base, dir) => {                 // queue slot: first in line next to the resource
+    const list = queues.get(key), k = list ? list.indexOf(o) : 0, sp = L.r * 2.3;
+    const room = Math.max(1, Math.floor((base.x - base.left) / sp));
+    return { x: base.x - (k % room) * sp * dir, y: base.y + Math.floor(k / room) * sp };
+  };
+  switch (s.st) {
+    case "toWorker": return lerp(cl, entry, prog());
+    case "waitThread": return q("t" + o.w, { x: w.qx, y: w.qy, left: w.qleft }, 1);
+    case "inThread": return o.ts != null ? L.thread(o.w, o.ts) : entry;
+    case "waitConn": { const p = L.pool[o.w]; return q("c" + o.w, { x: p.qx, y: p.qy, left: p.qleft }, 1); }
+    case "inConn": case "lookup": return L.conn(o.w, o.cs ?? 0);
+    case "waitRow": {
+      // the line waits left of the padlock; a long one folds into the row's height
+      const R0 = L.rows, y = rowYOf(s.acct), list = queues.get("r" + s.acct) || [], k = list.indexOf(o), sp = L.r * 2.2;
+      const room = Math.max(1, Math.floor((R0.lockX - 14 - R0.x0) / sp));
+      const rows = Math.max(1, Math.min(Math.floor(R0.h / sp), Math.ceil(list.length / room))), per = Math.ceil(list.length / rows);
+      return { x: R0.lockX - 14 - (k % per) * sp, y: y + (Math.floor(k / per) - (rows - 1) / 2) * sp };
+    }
+    case "atRow": case "writing": case "commit": case "crashed": {
+      // the transfer sits right of the padlock of the row it holds (the first one it locked)
+      const a = s.st === "atRow" ? s.acct : o.home, list = spotsNow.get(a) || [], k = Math.max(0, list.indexOf(o));
+      return { x: L.rows.lockX + 16 + k * L.r * 2.4, y: rowYOf(a) };
+    }
+    case "leaving": return entry;
+    case "toClient": return lerp(entry, cl, prog());
+    case "answered": return cl;
+  }
+  return cl;
+}
+
+// The row of an account right now: the recording's people on top, then the other rows in use.
+function rowYOf(a) {
+  const k = D.pinned.indexOf(a);
+  if (k >= 0) return L.rowY(k);
+  const i = D.pinned.length + (rowsNow.get(a) ?? 0);
+  return L.rowY(L.moreRow != null ? Math.min(i, L.moreRow) : i);
+}
+
+function colorOf(o, s) {
+  switch (s.st) {
+    case "toWorker": return C.move;
+    case "waitThread": case "waitConn": case "waitRow": return C.wait;
+    case "crashed": return C.bad;
+    case "toClient": case "answered": return o.code === 201 || (o.read && o.code === 200) ? C.ok : o.code === 422 ? C.refused : C.bad;
+    default: return C.accent;
+  }
+}
+
+/* ---------- drawing ---------- */
+
+function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function text(s, x, y, { size = 12, weight = 400, color = C.mute, align = "left", mono = false } = {}) {
+  ctx.font = `${weight} ${size}px ${mono ? "IBM Plex Mono, ui-monospace, monospace" : "IBM Plex Sans, system-ui, sans-serif"}`;
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillText(s, x, y);
+}
+function padlock(x, y, closed, color, k = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k); x = 0; y = 0;
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(x, y - 3, 4.2, Math.PI, closed ? 0 : -0.6 * Math.PI / 2, false);
+  if (closed) ctx.lineTo(x + 4.2, y + 1);
+  ctx.stroke();
+  rrect(x - 6, y, 12, 9, 2); closed ? ctx.fill() : ctx.stroke();
+  ctx.restore();
+}
+
+function fit(s, w, size, weight = 400) {   // cut with "…" to fit w pixels
+  ctx.font = `${weight} ${size}px IBM Plex Sans, system-ui, sans-serif`;
+  if (ctx.measureText(s).width <= w) return s;
+  while (s.length > 1 && ctx.measureText(s + "…").width > w) s = s.slice(0, -1);
+  return s + "…";
+}
+function header(c, title, sub, tag) {
+  const y0 = L.dy;
+  text(fit(title, c.w, 14, 600), c.x, y0 + 16, { size: 14, weight: 600, color: tag ? C.wait : C.ink });
+  text(fit(sub, c.w, 12), c.x, y0 + 34, { size: 12, color: C.mute });
+  if (tag) {
+    ctx.fillStyle = C.wait; ctx.fillRect(c.x, y0 + 47, c.w, 3);
+    text(fit(tag, c.w, 12, 600), c.x, y0 + 60, { size: 12, weight: 600, color: C.wait });
+  }
+}
+
+function draw() {
+  if (!D || !L) return;
+  const W = L.W, H = L.H;
+  ctx.clearRect(0, 0, W, H);
+  const fade = 450 * speed;                       // a finished dot stays ~0.45 s on screen
+  const now = new Map();                          // o -> state
+  for (const o of D.ts) { const s = stateAt(o, T, fade); if (s) now.set(o, s); }
+
+  // queues, in order of arrival
+  const queues = new Map(), qadd = (k, o, t) => (queues.get(k) || queues.set(k, []).get(k)).push([o, t]);
+  let nWaitT = 0, nWaitC = 0, nWaitR = 0;
+  for (const [o, s] of now) {
+    if (s.st === "waitThread") { qadd("t" + o.w, o, s.t); nWaitT++; }
+    else if (s.st === "waitConn") { qadd("c" + o.w, o, s.t); nWaitC++; }
+    else if (s.st === "waitRow") { qadd("r" + s.acct, o, s.t); nWaitR++; }
+  }
+  for (const [k, l] of queues) queues.set(k, l.sort((a, b) => a[1] - b[1]).map(x => x[0]));
+  const active = [...now.values()].filter(s => s.st !== "answered").length;
+  const most = Math.max(nWaitT, nWaitC, nWaitR);
+  const hot = most >= 3 && most >= 0.3 * active ? (most === nWaitR ? 3 : most === nWaitC ? 2 : 1) : 0;
+  // Dots may pile up at the pool while the real cause is a row: the connections are all taken by
+  // transfers that wait for that row. Then say both.
+  const holding = [...now.values()].filter(s => ["inConn", "waitRow", "atRow", "writing", "commit"].includes(s.st));
+  const cause = hot === 2 && holding.length >= 3 && holding.filter(s => s.st === "waitRow").length >= 0.5 * holding.length ? 3 : 0;
+  const tags = D.sc ? {} : { [hot]: "dots pile up here: the bottleneck" };   // a small case: the moments say it
+  if (cause && !D.sc) { tags[2] = "dots pile up here…"; tags[3] = "…because connections wait for a row here"; }
+
+  // ----- column headers -----
+  const pooled = D.workers.some(w => w.pooled);
+  const cols = L.cols;
+  header(cols[0], "Clients", `${D.meta.clients} phone${D.meta.clients > 1 ? "s" : ""}`);
+  header(cols[1], "Workers · threads", "one thread per transfer", tags[1]);
+  header(cols[2], "Connections to Postgres", pooled ? "each worker has its own pool" : "no pool: one per transfer", tags[2]);
+  header(cols[3], "Postgres", "the database: two tables", tags[3]);
+
+  // ----- clients -----
+  const inFlight = new Set(); for (const [o, s] of now) if (s.st !== "answered") inFlight.add(o.client);
+  for (let i = 0; i < D.meta.clients; i++) {
+    const p = L.client(i), s = L.clientCell * 0.62;
+    rrect(p.x - s / 2.6, p.y - s / 2, s / 1.3, s, 2.5);
+    ctx.strokeStyle = inFlight.has(i) ? C.ink : C.line; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+
+  // ----- workers and their threads -----
+  const threadBusy = new Set(), connBusy = new Set(), connOpen = new Set();
+  busyConns = new Map();
+  for (const [o, s] of now) {
+    const cEnd = o.cb ?? o.crash ?? Infinity;      // a killed worker loses its threads and pool with it
+    if (o.cg != null && T >= o.cg && T < cEnd) busyConns.set(o.w, (busyConns.get(o.w) || 0) + 1);
+    if (o.thread != null && T >= o.thread && T < (o.threadEnd ?? o.crash ?? Infinity)) threadBusy.add(o.w + ":" + o.ts);
+    if (o.cg != null && T >= o.cg && T < cEnd) connBusy.add(o.w + ":" + o.cs);
+    if (o.cw != null && T >= o.cw && T < cEnd) connOpen.add(o.w + ":" + o.cs);
+  }
+  D.workers.forEach((wk, i) => {
+    const g = L.worker[i];
+    const dead = wk.killed != null && T >= wk.killed;      // power cut: this process is gone
+    rrect(g.x, g.y, g.w, g.h, 10); ctx.fillStyle = dead ? C["bad-t"] : C.panel; ctx.fill();
+    ctx.strokeStyle = dead ? C.bad : C.line; ctx.lineWidth = dead ? 1.5 : 1; ctx.stroke();
+    const label = D.servers.length > 1 ? `server ${wk.server + 1} · worker ${i + 1}` : `worker ${i + 1}`;
+    text(label, g.x + 12, g.y + 13, { size: 12, weight: 600, color: C.ink });
+    ctx.font = "600 12px IBM Plex Sans, system-ui, sans-serif";
+    const room = g.w - 36 - ctx.measureText(label).width;
+    // the 40: said once; the count only when it is nearly reached
+    if (dead) text(fit("✕ killed (power cut)", room, 11.5, 600), g.x + g.w - 12, g.y + 13, { size: 11.5, weight: 600, color: C.bad, align: "right" });
+    else text(fit(wk.th.size >= THREADS * 0.75 ? `${wk.th.size} threads used, of ${THREADS}`
+             : `${THREADS} threads (FastAPI's default)`, room, 11),g.x + g.w - 12, g.y + 13, { size: 11, align: "right" });
+    for (let k = 0; k < Math.max(1, wk.th.size); k++) {
+      const p = L.thread(i, k), s = g.cell - 3, busy = threadBusy.has(i + ":" + k);
+      rrect(p.x - s / 2, p.y - s / 2, s, s, 2.5);
+      if (busy) { ctx.fillStyle = C["accent-t"]; ctx.fill(); }
+      ctx.strokeStyle = busy ? C.accent : C.line; ctx.lineWidth = 1; ctx.stroke();
+    }
+    const p = L.pool[i];
+    rrect(p.x, p.y, p.w, p.h, 10); ctx.fillStyle = C.panel; ctx.fill(); ctx.strokeStyle = C.line; ctx.stroke();
+    text(wk.pooled ? `pool of worker ${i + 1}` : `worker ${i + 1}`, p.x + 12, p.y + 13, { size: 12, weight: 600, color: C.ink });
+    const open = wk.pooled ? busyConns.get(i) || 0 : [...connOpen].filter(k => k.startsWith(i + ":")).length;
+    text(fit(wk.pooled ? `${open} in use, of ${wk.poolMax}` : `${open} open now`, p.w / 2, 11), p.x + p.w - 12, p.y + 13, { size: 11, align: "right" });
+    for (let k = 0; k < p.n; k++) {
+      const c = L.conn(i, k), s = p.cell - 4, key = i + ":" + k, busy = connBusy.has(key);
+      const exists = wk.pooled ? T >= (wk.firstUse[k] ?? Infinity) : connOpen.has(key);
+      ctx.beginPath(); ctx.arc(c.x, c.y, s / 2, 0, Math.PI * 2);
+      if (busy) { ctx.fillStyle = C["accent-t"]; ctx.fill(); }
+      ctx.setLineDash(exists ? [] : [2, 3]);
+      ctx.strokeStyle = busy ? C.accent : exists ? C.mute : C.line; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+    }
+  });
+
+  // ----- Postgres: the accounts table, then the ledger table -----
+  const held = heldNow = new Map();                // account -> transfer holding its row
+  for (const g of D.grants) if (T >= g.granted && T < g.free) held.set(g.acct, g.o);
+  queuesNow = queues;
+  const touched = new Set();                       // code without locks: rows being read / written right now
+  for (const [o, s] of now) if (s.st === "atRow") touched.add(s.acct);
+  rowsNow = new Map();                             // account -> its row (only the ones in use)
+  for (const e of D.episodes) { if (e.s > T) break; if (T < e.e) rowsNow.set(e.a, e.slot); }
+  spotsNow = new Map();                            // account -> transfers sitting at its padlock
+  for (const [o, s] of [...now].sort((a, b) => a[1].t - b[1].t)) {
+    const a = s.st === "atRow" ? s.acct : (s.st === "writing" || s.st === "commit" || s.st === "crashed") ? o.home : null;
+    if (a != null) (spotsNow.get(a) || spotsNow.set(a, []).get(a)).push(o);
+  }
+  const R0 = L.rows, c3 = cols[3];
+  const accY = D.sc ? c3.y + 12 : R0.top - 14;      // small: the labels of row 1 get the space below
+  text("accounts", c3.x, accY, { size: 12.5, weight: 600, color: C.ink });
+  text(fit(!D.transactions ? "this code never locks a row, and overwrites balances"
+           : D.sc && D.drafts.length ? "🔒 row in use · dashed = draft, not committed"
+           : "🔒 = a transfer is using the row, others wait in line", c3.w - 70, 11.5), c3.x + 66, accY, { size: 11.5 });
+  const drawRow = (a, i, sub) => {
+    const y = L.rowY(i), h = held.has(a), busy = h || touched.has(a), big = R0.h >= 18;
+    rrect(c3.x, y - R0.h / 2 + 1, c3.w, R0.h - 2, Math.min(7, R0.h / 3));
+    ctx.fillStyle = busy ? C["accent-t"] : C.panel; ctx.fill(); ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+    const fs = Math.max(10, Math.min(D.sc ? 15 : 13, R0.h - 4)), balX = c3.x + (D.sc ? 140 : 176);
+    text(D.name(a), c3.x + 10, y, { size: fs, weight: D.fixed(a) ? 700 : 500, color: C.ink });
+    if (D.transactions) {                      // its balance, green for a moment when it just changed
+      const [v, t] = D.balance(a, T), fresh = (T - t) / speed < 900;
+      text(eur(v), balX, y, { size: fs - 1, mono: true, align: "right", color: fresh ? C.ok : C.ink, weight: fresh ? 600 : 400 });
+    } else if (sub && big) text(sub, c3.x + 66, y, { size: 11 });
+    const lk = Math.min(D.sc ? 1.2 : 1, R0.h / 24);
+    const orphan = h && held.get(a).crash != null && T >= held.get(a).crash;   // its worker is dead
+    if (D.transactions) padlock(R0.lockX, y - 3 * lk, h, orphan ? C.bad : h ? C.accent : C.mute, lk);
+    // the draft: the new balance only its transfer sees, until COMMIT (then it is the balance)
+    // or until it is thrown away (crash, ROLLBACK: shown crossed out for a moment)
+    if (!D.transactions || !big) return;
+    const dr = D.drafts.find(x => x.a === a && T >= x.from && T < x.end);
+    const lost = !dr && D.drafts.find(x => x.a === a && !x.kept && T >= x.end && (T - x.end) / speed < 1500);
+    const x = dr || lost;
+    if (!x) return;
+    const v = eur(D.balance(a, x.from)[0] + x.d), note = dr ? "draft" : "thrown away";
+    ctx.font = `500 ${fs - 1}px IBM Plex Mono, ui-monospace, monospace`;
+    const vw = ctx.measureText(v).width;
+    // between the balance and the line that waits left of the padlock; the word only if it fits whole
+    ctx.font = "400 11px IBM Plex Sans, system-ui, sans-serif";
+    const px = balX + 12, room = R0.lockX - L.r * 4.5 - px - vw - 26;
+    const nt = ctx.measureText(note).width <= room ? note : "";
+    const pw = vw + 18 + (nt ? ctx.measureText(nt).width + 8 : 0), ph = Math.min(R0.h - 10, 24);
+    rrect(px, y - ph / 2, pw, ph, ph / 2);
+    ctx.setLineDash([3, 3]); ctx.strokeStyle = lost ? C.bad : C.mute; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+    const col = lost ? C.bad : C.mute;
+    text(v, px + 9, y, { size: fs - 1, mono: true, color: col, weight: 500 });
+    if (lost) { ctx.fillStyle = C.bad; ctx.fillRect(px + 7, y, vw + 4, 1.5); }
+    if (nt) text(nt, px + 9 + vw + 8, y, { size: 11, color: col });
+  };
+  const start = c => (c / 100).toLocaleString("en", { maximumFractionDigits: 0 }) + " €";
+  for (const [i, a] of D.pinned.entries()) drawRow(a, i, "started with " + start(D.startBal(a)));
+  let more = 0;
+  for (const [a, slot] of rowsNow) {
+    if (L.moreRow != null && D.pinned.length + slot >= L.moreRow) { more++; continue; }
+    drawRow(a, D.pinned.length + slot);
+  }
+  if (more) {
+    const y = L.rowY(L.moreRow);
+    rrect(c3.x, y - R0.h / 2 + 1, c3.w, R0.h - 2, 5); ctx.fillStyle = C.soft; ctx.fill();
+    text(`+ ${more} more account${more > 1 ? "s" : ""} in use`, c3.x + 10, y, { size: 11.5, weight: 600 });
+  }
+  if (!rowsNow.size && D.slots && R0.h >= 14) text("other accounts appear here while a transfer uses them", c3.x + 10, L.rowY(D.pinned.length), { size: 11.5 });
+
+  const lg = L.ledger, k = upper(D.saved, T), cx = [0, 52, lg.w - 150, lg.w - 4];
+  text("transfers", lg.x, lg.y - 14, { size: 12.5, weight: 600, color: C.ink });
+  text(fit(D.sc ? "each completed one also writes 2 ledger lines (− and +)"
+              : `newest on top · ${k.toLocaleString("en")} so far`, lg.w - 72, 11.5), lg.x + 72, lg.y - 14, { size: 11.5 });
+  for (const [j, h] of ["n°", "from → to", "amount", "status"].entries())
+    text(h, lg.x + cx[j], lg.y + 4, { size: 11, weight: 600, align: j >= 2 ? "right" : "left" });
+  ctx.fillStyle = C.line; ctx.fillRect(lg.x, lg.y + 13, lg.w, 1);
+  const lines = Math.max(0, Math.floor((lg.h - 20) / 18));
+  for (let j = 0; j < lines && k - 1 - j >= 0; j++) {
+    const { o, t } = D.saved[k - 1 - j], fresh = (T - t) / speed < 900, y = lg.y + 26 + j * 18, done = o.code === 201;
+    ctx.globalAlpha = Math.max(0.3, 1 - j / lines);
+    text(`#${o.id}`, lg.x + cx[0], y, { size: 12, mono: true, color: C.mute });
+    text(fit(`${D.name(o.s)} → ${D.name(o.r)}`, cx[2] - cx[1] - 60, 12.5), lg.x + cx[1], y, { size: 12.5, color: C.ink, weight: fresh ? 600 : 400 });
+    text(eur(o.amt), lg.x + cx[2], y, { size: 12, mono: true, align: "right", color: C.ink });
+    text(done ? "completed" : "refused", lg.x + cx[3], y, { size: 12, align: "right", weight: fresh ? 600 : 400,
+         color: done ? (fresh ? C.ok : C.mute) : C.refused });
+    ctx.globalAlpha = 1;
+  }
+  // The money of everyone in the case, added up: the same at every instant, even at COMMIT.
+  // (✓/✗ comes from the database at the end of the recording.)
+  const money = D.tr.db.money_total, ok = money === 0 && !D.tr.db.invariants_broken.length;
+  const sum = f => D.pinned.reduce((t, a) => t + f(a), 0);
+  const before = sum(D.startBal), nowSum = sum(a => D.balance(a, T)[0]);
+  text(fit(!D.sc ? (ok ? "✓ In the database at the end: no money created or lost" : `✗ In the database at the end: ${eur(money)} appeared`)
+           : ok ? `✓ Total money: ${eur(before)} at the start, ${eur(nowSum)} now`
+                : `✗ Total: ${eur(before)} at the start, but the database ends ${eur(money)} off`, c3.w, 12.5, 600),
+       c3.x, L.moneyY, { size: 12.5, weight: 600, color: ok ? C.ok : C.bad });
+
+  // ----- links: a transfer in Postgres still holds its thread and its connection -----
+  const pos = new Map();
+  const k2 = snap ? 1 : 1 - Math.exp(-(performance.now() - lastDraw) / 70);
+  for (const [o, s] of now) {
+    const tgt = place(o, s, queues), d = disp.get(o.id);
+    if (!d || snap) disp.set(o.id, { ...tgt });
+    else { d.x += (tgt.x - d.x) * k2; d.y += (tgt.y - d.y) * k2; }
+    pos.set(o, disp.get(o.id));
+  }
+  for (const id of disp.keys()) if (!now.has(D.byId.get(id))) disp.delete(id);
+  lastDraw = performance.now(); snap = false;
+  ctx.lineWidth = 1;
+  for (const [o, s] of now) {
+    if (!["inConn", "lookup", "waitRow", "atRow", "writing", "commit"].includes(s.st) || o.ts == null) continue;
+    if (active > 6 && o !== sel && o !== hover) continue;     // many dots: links only for the one you point at
+    const a = L.thread(o.w, o.ts), b = L.conn(o.w, o.cs ?? 0), p = pos.get(o);
+    ctx.strokeStyle = o === sel || o === hover ? C.ink : C.accent; ctx.globalAlpha = o === sel || o === hover ? 0.85 : 0.35;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(p.x, p.y);
+    for (const gr of o.locks) if (T >= gr.granted && T < gr.free && (s.st === "writing" || s.st === "commit" || s.st === "atRow")) {
+      ctx.moveTo(p.x, p.y); ctx.lineTo(L.rows.lockX, rowYOf(gr.acct));
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+
+  // ----- dots -----
+  for (const [o, s] of now) {
+    const p = pos.get(o), r = L.r;
+    let a = 1;
+    if (s.st === "answered") a = Math.max(0, 1 - (T - o.answer) / fade);
+    const rr = s.st === "commit" ? r * 1.5 : r, col = colorOf(o, s);
+    if (D.sc && s.st !== "answered" && s.st !== "toWorker" && s.st !== "toClient") {   // a soft halo: easy to follow
+      ctx.globalAlpha = 0.18 * a; ctx.beginPath(); ctx.arc(p.x, p.y, rr * 2.1, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    }
+    ctx.globalAlpha = a;
+    ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  placed = [];
+  // one label per line: only the first in a queue says why it waits, the line behind it is visible
+  const inLine = (o, s) => { const k = s.st === "waitThread" ? "t" + o.w : s.st === "waitConn" ? "c" + o.w : s.st === "waitRow" ? "r" + s.acct : null;
+    return k != null && (queues.get(k) || []).indexOf(o) > 0; };
+  if (active <= 6) for (const [o, s] of now) {
+    if (o === hover || o === sel || inLine(o, s)) continue;
+    const p = pos.get(o);
+    label(p, `${D.tag(o)} ${doing(o, s)}`, s.st === "answered" ? Math.max(0, 1 - (T - o.answer) / fade) : 1, colorOf(o, s));
+  }
+  narrate(now, active, { nWaitT, nWaitC, nWaitR, hot, cause });
+  for (const o of [hover, sel]) {
+    if (!o || !now.has(o)) continue;
+    const p = pos.get(o);
+    ctx.beginPath(); ctx.arc(p.x, p.y, L.r + 4, 0, Math.PI * 2); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.stroke();
+    label(p, `${D.tag(o)} ${doing(o, now.get(o))}`, 1, C.ink);
+  }
+  if (sel && $("#story").classList.contains("on")) showStory(sel);     // the story follows the replay
+  $("#clock").textContent = D.duration < 1000 ? `${T.toFixed(2)} ms of ${D.duration.toFixed(2)} ms`   // a small case: ms
+                                                : `${(T / 1000).toFixed(3)} s of ${(D.duration / 1000).toFixed(2)} s`;
+  scrubPos();
+}
+let lastDraw = performance.now(), busyConns = new Map(), placed = [], heldNow = new Map(), queuesNow = new Map(),
+    rowsNow = new Map(), spotsNow = new Map();
+
+function label(p, s, alpha, color) {         // a small pill next to a dot, moved up if it would cover another
+  ctx.font = "600 12px IBM Plex Sans, system-ui, sans-serif";
+  const w = ctx.measureText(s).width + 12, x = Math.min(p.x + L.r + 6, L.W - w - 4);
+  let y = p.y - L.r - 16;
+  for (let tries = 0; tries < 6 && placed.some(r => x < r.x + r.w && r.x < x + w && y < r.y + 21 && r.y < y + 21); tries++) y -= 22;
+  placed.push({ x, y, w });
+  if (y !== p.y - L.r - 16) {                // a thin leader from the dot to its moved label
+    ctx.globalAlpha = alpha * 0.6; ctx.strokeStyle = color; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y - L.r); ctx.lineTo(x + 8, y + 19); ctx.stroke();
+  }
+  ctx.globalAlpha = alpha;
+  rrect(x, y, w, 19, 9); ctx.fillStyle = C.panel; ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.stroke();
+  text(s, x + 6, y + 10, { size: 12, weight: 600, color: C.ink });
+  ctx.globalAlpha = 1;
+}
+
+// What a transfer is doing, in a few plain words.
+function doing(o, s) {
+  const n = a => D.name(a), pooled = o.w >= 0 && D.workers[o.w].pooled;
+  switch (s.st) {
+    case "toWorker": return `on its way to worker ${o.w + 1}`;
+    case "waitThread": return "waits for a free thread";
+    case "inThread": return o.cg == null || T < o.cg ? "Python reads the request" : "done with Postgres";
+    case "waitConn": return !pooled ? "opens a new connection"
+      : (busyConns.get(o.w) || 0) < D.workers[o.w].poolMax ? "waits: the pool opens a new connection" : "waits: every connection is taken";
+    case "inConn": return "has a connection";
+    case "lookup": return s.again || (!o.hasLock && o.code === 201) ? "finds its key in transfers: already done"
+                                                                    : "checks its Idempotency-Key: not used yet";
+    case "waitRow": {
+      const h = heldNow.get(s.acct), ahead = (queuesNow.get("r" + s.acct) || []).indexOf(o);
+      return `waits for ${n(s.acct)}'s row` + (ahead > 0 ? `, ${ahead} ahead in line` : h ? `, held by ${D.tag(h)}` : ", being released");
+    }
+    case "atRow": return s.op === "read" ? `reads ${n(s.acct)}'s balance` : s.op === "update" ? `writes ${n(s.acct)}'s balance` : `locked ${n(s.acct)}'s row`;
+    case "writing": return { insert: s.taken ? "INSERT refused: key already used (UNIQUE)" : "writes the transfer", ledger: "writes a ledger line",
+                             update: s.acct === o.s ? `writes the payer's new balance (${eur(-o.amt)})`
+                                   : s.acct === o.r ? `writes ${n(s.acct)}'s new balance (+${eur(o.amt)})` : "updates a balance",
+                             lookup: "checks the Idempotency-Key" }[s.op] || "runs SQL";
+    case "commit": return s.rb ? "ROLLBACK: nothing written, rows unlocked"
+      : o.read || o.stop != null ? "ends its read (nothing to save)" : o.rolledBack ? "ROLLBACK" : "COMMIT: saved, rows unlocked";
+    case "leaving": return "sends the answer";
+    case "toClient": return "answer on its way back";
+    case "crashed": return "is stranded: its worker was killed, no COMMIT";
+    case "answered": return o.read && o.code === 200 ? `sees ${eur(o.seen)}` : o.sameAs ? "done ✓, same transfer" : o.code === 201 ? "done ✓" : o.code === 422 ? "refused" : o.code ? "failed" : "no answer";
+  }
+  return "";
+}
+
+// The sentence above the scene: each transfer when there are few, the queues when there are many.
+let lastNow = "";
+function narrate(now, active, q) {
+  let html, cls = "";
+  const live = [...now].filter(([, s]) => s.st !== "answered").sort((a, b) => a[0].id - b[0].id);
+  const mi = D.moments.findIndex(m => m.t === T);
+  if (mi >= 0) { html = `<span class="mn">${mi + 1}</span>${D.moments[mi].text}`; cls = "moment"; }
+  else if (T <= 0 && D.sc) html = `${D.sc.watch} <span class="l">Press <b>next moment ▶</b> to stop at what matters, or <b>Play</b> to watch it all.</span>`;
+  else if (T <= 0) html = `Press <b>Play</b> or <b>step ▶</b>: ${D.meta.transfers.toLocaleString("en")} real transfer${D.meta.transfers > 1 ? "s are" : " is"} about to leave the clients.`;
+  else if (!live.length) html = T >= D.duration ? "All transfers answered. Click a dot during the replay to read its story." : "Nothing in flight right now.";
+  else if (live.length <= 4) {
+    html = live.map(([o, s]) => `<span class="i"><b${s.st.startsWith("wait") ? ' class="w"' : ""}>${D.tag(o)}</b> ${doing(o, s)}.</span>`).join(" ");
+    if (live.some(([, s]) => s.st.startsWith("wait"))) cls = "wait";
+  } else {
+    const parts = [];
+    if (q.nWaitR) parts.push(`<b class="w">${q.nWaitR}</b> wait for a row lock`);
+    if (q.nWaitC) parts.push(`<b class="w">${q.nWaitC}</b> wait for a connection`);
+    if (q.nWaitT) parts.push(`<b class="w">${q.nWaitT}</b> wait for a thread`);
+    html = `<b>${live.length}</b> transfers in flight` + (parts.length ? `: ${parts.join(", ")}.` : ", nobody waits.");
+    if (q.cause) html += ` <span class="l">The pool is full of transfers waiting for a row: the row is the real limit, a bigger pool would not help.</span>`;
+    else if (q.hot === 3) html += ` <span class="l">They pass the locked row one at a time: more servers would not help.</span>`;
+    else if (q.hot === 2) html += ` <span class="l">Every connection is taken: requests queue for the next free one.</span>`;
+    if (parts.length) cls = "wait";
+  }
+  if (html !== lastNow) { $("#now").innerHTML = html; $("#now").className = cls; lastNow = html; }
+}
+
+function upper(arr, t) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m].t <= t ? lo = m + 1 : hi = m; } return lo; }
+const eur = c => (c < 0 ? "−" : "") + (Math.abs(c) / 100).toLocaleString("en", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 }) + " €";
+
+/* ---------- timeline: how many transfers are in flight, and how many wait ---------- */
+
+const tl = $("#tl"), tctx = tl.getContext("2d"), scrub = $("#scrub");
+let tlData = null;
+function drawTimeline() {
+  if (!D) return;
+  const dpr = devicePixelRatio || 1, r = tl.getBoundingClientRect();
+  tl.width = r.width * dpr; tl.height = r.height * dpr; tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const n = Math.max(50, Math.floor(r.width / 3)), flight = new Array(n).fill(0), wait = new Array(n).fill(0);
+  for (const o of D.ts) {
+    if (o.send == null || o.answer == null) continue;
+    const b0 = Math.max(0, Math.floor(o.send / D.duration * n - 0.5)), b1 = Math.min(n - 1, Math.ceil(o.answer / D.duration * n));
+    for (let b = b0; b <= b1; b++) {
+      const t = (b + 0.5) / n * D.duration;
+      if (t < o.send || t > o.answer) continue;
+      flight[b]++;
+      if (markAt(o, t).st.startsWith("wait")) wait[b]++;
+    }
+  }
+  const max = Math.max(1, ...flight), h = r.height - 6, bw = r.width / n;
+  tctx.clearRect(0, 0, r.width, r.height);
+  for (let b = 0; b < n; b++) {
+    const fh = flight[b] / max * h, wh = wait[b] / max * h;
+    tctx.fillStyle = C["accent-t"]; tctx.fillRect(b * bw, r.height - fh, bw - 0.5, fh);
+    tctx.fillStyle = C.wait; tctx.fillRect(b * bw, r.height - wh, bw - 0.5, wh);
+  }
+  tlData = { w: r.width, h: r.height };
+  // the key moments: a line at the real time, a numbered button (nudged right if two are too close)
+  let x0 = -Infinity;
+  $("#moments").innerHTML = D.moments.map((m, i) => {
+    const x = m.t / D.duration * r.width, bx = Math.min(r.width - 12, Math.max(x, x0 + 27, 12)); x0 = bx;
+    return `<i style="left:${x}px"></i><button data-i="${i}" style="left:${bx}px" title="${m.text.replace(/"/g, "&quot;")}">${i + 1}</button>`;
+  }).join("");
+  scrubPos();
+}
+function scrubPos() {
+  if (!tlData) return;
+  for (const b of $("#moments").children) if (b.dataset.i) b.classList.toggle("on", D.moments[b.dataset.i].t === T);
+  scrub.value = Math.round(T / D.duration * 1000);
+  $("#cursor").style.left = (T / D.duration * tlData.w - 1) + "px";
+}
+new ResizeObserver(drawTimeline).observe(tl);
+scrub.addEventListener("input", () => { T = scrub.value / 1000 * D.duration; snap = true; draw(); if (sel) showStory(sel); });
+
+/* ---------- playback ---------- */
+
+function frame(ts) {
+  if (playing) {
+    const dt = Math.min(100, ts - lastFrame);
+    T += dt * speed;
+    if (T >= D.duration) { T = D.duration; setPlaying(false); }
+    draw();
+  }
+  lastFrame = ts;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+function setPlaying(p) {
+  if (p && T >= D.duration) { T = 0; snap = true; }
+  playing = p; $("#play").textContent = p ? "Pause" : T > 0 && T < D.duration ? "Continue" : "Play";
+}
+$("#play").onclick = () => setPlaying(!playing);
+function step(dir) {                     // jump to the next / previous real event, and stay paused
+  if (!D) return;
+  setPlaying(false);
+  const t = D.times, eps = 1e-6;
+  let target;
+  if (dir > 0) target = t.find(x => x > T + eps);
+  else for (let i = t.length - 1; i >= 0; i--) if (t[i] < T - eps) { target = t[i]; break; }
+  if (target == null) return;
+  T = target; draw(); if (sel) showStory(sel);
+  $("#play").textContent = T < D.duration ? "Continue" : "Play";
+}
+function goMoment(i) {                  // jump to a key moment and stay there: #now says what happens
+  const m = D.moments[i];
+  if (!m) return;
+  setPlaying(false); T = m.t; snap = true; draw(); if (sel) showStory(sel);
+  $("#play").textContent = T < D.duration ? "Continue" : "Play";
+}
+const nextMoment = () => { const i = D.moments.findIndex(m => m.t > T + 1e-6); goMoment(i >= 0 ? i : 0); };
+$("#mnext").onclick = nextMoment;
+$("#moments").onclick = e => { const b = e.target.closest("button"); if (b) goMoment(+b.dataset.i); };
+$("#next").onclick = () => step(1);
+$("#prev").onclick = () => step(-1);
+$("#speeds").innerHTML = SPEEDS.map(([v, l, h], i) => `<button data-i="${i}" aria-pressed="${v === speed}">${l}${h ? `<small>${h}</small>` : ""}</button>`).join("");
+function setSpeed(v) {
+  speed = v;
+  for (const x of $("#speeds").children) x.setAttribute("aria-pressed", SPEEDS[x.dataset.i][0] === v);
+}
+$("#speeds").onclick = e => { const b = e.target.closest("button"); if (b) setSpeed(SPEEDS[b.dataset.i][0]); };
+addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+  if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+    T = Math.max(0, Math.min(D.duration, T + (e.code === "ArrowRight" ? 1 : -1) * D.duration / 200)); snap = true; draw();
+  }
+  if (e.key === "." || e.key === "n") step(1);
+  if (e.key === "m" && D.moments.length) nextMoment();
+  if (e.key === "," || e.key === "p") step(-1);
+  if (e.code === "Escape") { sel = null; $("#story").classList.remove("on"); draw(); }
+});
+
+/* ---------- pick a dot: its story ---------- */
+
+function dotAt(x, y) {
+  let best = null, bd = (L.r + 5) ** 2;
+  for (const [id, p] of disp) { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < bd) { bd = d; best = D.byId.get(id); } }
+  return best;
+}
+scene.addEventListener("mousemove", e => {
+  if (!D) return;
+  const r = scene.getBoundingClientRect(), o = dotAt(e.clientX - r.left, e.clientY - r.top);
+  if (o !== hover) { hover = o; scene.style.cursor = o ? "pointer" : "default"; if (!playing) draw(); }
+});
+scene.addEventListener("click", e => {
+  const r = scene.getBoundingClientRect(), o = dotAt(e.clientX - r.left, e.clientY - r.top);
+  sel = o; if (o) showStory(o); else $("#story").classList.remove("on");
+  draw();
+});
+
+function human(ms) {                    // "if 1 ms lasted 1 s"
+  const s = ms;
+  if (s < 0.05) return "0 s";
+  if (s < 10) return s.toFixed(1).replace(/\.0$/, "") + " s";
+  if (s < 60) return Math.round(s) + " s";
+  if (s < 3600) { const m = Math.floor(s / 60), r = Math.round(s % 60); return `${m} min${r ? " " + r + " s" : ""}`; }
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return `${h} h ${String(m).padStart(2, "0")}`;
+}
+const fms = v => v < 0.01 ? "< 0.01 ms" : v.toFixed(2) + " ms";
+
+function steps(o, upto = Infinity) {      // only what has happened by `upto`, cut there
+  const out = [], add = (label, a, b, kind, extra) => { if (a != null && b != null && a <= upto) out.push({ label, a, b: Math.min(b, upto), kind, extra }); };
+  const nm = D.name, wk = o.w >= 0 ? D.workers[o.w] : null;
+  add(`Travels to worker ${o.w + 1}${D.servers.length > 1 && wk ? ` (server ${wk.server + 1})` : ""}`, o.send, o.arrive ?? o.answer, "move");
+  add("Waits for a free thread", o.arrive, o.thread, "wait", { short: "a thread" });
+  add("Python reads the request", o.thread, o.cw ?? o.threadEnd, "work");
+  if (wk && wk.pooled) add(o.timeout ? "Waits for a connection: none came, gives up (503)" : "Waits for a free connection of the pool", o.cw, o.cg ?? o.timeout, "wait", { short: "a connection" });
+  else add("Opens a new connection to Postgres", o.cw, o.cg, "wait", { short: "a new connection to open" });
+  for (const q of o.sql) {
+    const who = nm(q.acct);
+    if (q.op === "lock") {
+      if (q.until > q.s) add(`Waits for ${who}'s row; its turn came after `, q.s, q.until, "wait", { holder: q.holder, short: `${who}'s row` });
+      add(`Locks ${who}'s row`, q.until, q.e, "work");
+    } else {
+      const label = { read: `Reads ${who}'s balance`, update: `Writes ${who}'s new balance`, ledger: `Ledger line for ${who}`,
+        insert: q.taken ? "INSERT refused: the Idempotency-Key is already used (UNIQUE)" : q.status === "refused" ? "Writes down the refusal" : "Writes the transfer",
+        lookup: o.stop != null && q.s > o.stop ? "Looks the key up again: finds the transfer, answers with it"
+              : !o.hasLock && o.code === 201 ? "Looks up the Idempotency-Key: already done" : "Looks up the Idempotency-Key: not used yet" }[q.op] || "SQL";
+      add(label, q.s, q.e, "work");
+    }
+  }
+  if (o.stop != null) add("ROLLBACK: nothing written, rows unlocked", o.stop, o.stopEnd, "work");
+  if (o.commit != null && (o.read || o.stop != null)) add("Ends its transaction: a read has nothing to save", o.commit, o.commitEnd, "work");
+  else if (o.commit != null) add(o.rolledBack ? "ROLLBACK: everything undone" : "COMMIT: all saved at once, rows unlocked", o.commit, o.commitEnd, "work");
+  add("Gives the connection back, frees the thread", o.cb ?? o.commitEnd, o.threadEnd, "work");
+  add("Sends the answer", o.threadEnd, o.done, "work");
+  add(`Answer travels back: ${o.read && o.code === 200 ? `200: ${eur(o.seen)}` : o.code === 201 ? "201 done" : o.code === 422 ? "422 refused" : o.code ?? "no answer"}`, o.done, o.answer, "move");
+  return out.filter(s => s.b >= s.a).sort((x, y) => x.a - y.a);
+}
+
+// What it did inside Postgres, in one plain phrase.
+function inPostgres(o, upto = Infinity) {
+  const n = D.name, ops = o.sql.filter(q => q.s <= upto), count = op => ops.filter(q => q.op === op).length;
+  const many = (k, w) => `${k} ${w}${k > 1 ? "s" : ""}`;
+  if (o.read) return count("read") ? `reads ${n(o.acct)}'s committed balance: no lock, no waiting` : "";
+  const locks = ops.filter(q => q.op === "lock").map(q => n(q.acct));
+  const parts = [];
+  if (locks.length) parts.push(`locks ${locks.join(" and ")}`);
+  if (!o.hasLock && count("read")) parts.push(`reads ${count("read") > 1 ? "both balances" : "a balance"}`);
+  const ins = ops.find(q => q.op === "insert");
+  if (ins && ins.taken) parts.push("tries to write the transfer: the key is already used, so it reads that transfer instead");
+  else if (ins && ins.status === "refused") parts.push(`sees ${n(o.s)} has too little, writes down the refusal`);
+  else if (ins) parts.push(["writes the transfer", count("ledger") && many(count("ledger"), "ledger line"),
+                            count("update") && many(count("update"), "new balance")].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1"));
+  return parts.join(", ");
+}
+
+// The story of one transfer so far: it never tells what has not happened yet at the replay's time.
+let lastStory = "";
+function showStory(o) {
+  const done = o.answer != null && T >= o.answer, d = x => x.b - x.a;
+  const st = steps(o, T), full = (o.answer ?? o.send) - o.send, total = Math.max(0, Math.min(T, o.answer ?? T) - o.send);
+  const res = o.read && o.code === 200 ? `sees ${eur(o.seen)}` : o.sameAs ? `done ✓: the same transfer as ${D.tag(o.sameAs)}` : o.code === 201 ? "done ✓" : o.code === 422 ? "refused: not enough money" : o.code ? `failed (${o.code})` : "no answer";
+  const resCol = o.code === 201 || (o.read && o.code === 200) ? C.ok : o.code === 422 ? C.refused : C.bad;
+  const isCommit = x => /^(COMMIT|ROLLBACK)/.test(x.label);
+  const waits = st.filter(x => x.kind === "wait"), work = st.filter(x => x.kind === "work" && !isCommit(x));
+  const commit = st.find(isCommit), out = st[0], back = st[st.length - 1];
+  const sum = l => l.reduce((t, x) => t + d(x), 0);
+  const waitParts = waits.filter(x => d(x) >= 0.05).map(x => `${x.extra.short}${x.extra.holder ? ` (behind <a data-id="${x.extra.holder.id}">#${x.extra.holder.id}</a>)` : ""}`);
+  const phases = !out ? [] : [
+    { label: "On its way to the server", ms: out.kind === "move" ? d(out) : 0, col: C.move },
+    (waits.length || work.length) && { label: "Waits its turn", ms: sum(waits), col: C.wait,
+      sub: waitParts.length ? "for " + waitParts.join(", then ") : "no queue, straight through" },
+    work.length && { label: "Works in Postgres", ms: sum(work), col: C.accent, sub: inPostgres(o, T) },
+    commit && { label: commit.label.split(":")[0], ms: d(commit), col: C.accent,
+                sub: commit.label.startsWith("ROLLBACK") ? "nothing written, rows unlocked" : "everything saved at once, rows unlocked" },
+    done && { label: "The answer comes back", ms: back.kind === "move" && back !== out ? d(back) : 0, col: resCol, sub: res },
+  ].filter(Boolean);
+  const big = phases.reduce((a, b) => b.ms > a.ms ? b : a, { ms: -1 });
+  const mostly = { "On its way to the server": "on the way", "Waits its turn": "waiting its turn", "Works in Postgres": "working in Postgres",
+                   "The answer comes back": "on the way back" }[big.label] || big.label;
+  // the bar fills as the transfer goes: its full width is the whole transfer
+  const bar = phases.map(p => `<span style="width:${Math.max(0.6, p.ms / full * 100)}%;background:${p.col}"></span>`).join("");
+  const li = phases.map(p => `<li class="${p.label === "Waits its turn" && p.ms > 0.3 * total ? "long" : ""}"><i style="background:${p.col}"></i>
+      <span>${p.label}</span><span class="d">${human(p.ms)}</span>${p.sub ? `<span class="h">${p.sub}</span>` : ""}</li>`).join("");
+  const col = { move: C.move, wait: C.wait, work: C.accent };
+  const detail = st.map(x => `<li><i style="background:${col[x.kind]}"></i><span>${x.label}${x.extra && x.extra.holder ? `<a data-id="${x.extra.holder.id}">#${x.extra.holder.id}</a>` : ""}</span>
+      <span class="d">${fms(d(x))}</span></li>`).join("");
+  const s = stateAt(o, T, 0);
+  const status = done ? `<b style="color:${resCol}">${res}</b>` : !out ? "not sent yet" : `now: ${s ? doing(o, s) : "in flight"}`;
+  const html = `
+    <h2>${o.read ? `${o.reader} reads ${D.name(o.acct)}'s balance` : `${D.name(o.s)} pays ${D.name(o.r)} ${eur(o.amt)}`} <button class="x" aria-label="Close">×</button></h2>
+    <div class="sub">${o.read ? "request" : "transfer"} #${o.id} · ${status}</div>
+    ${!out ? "" : `<div class="big">If 1 ms lasted 1 s, ${done ? `it took <b>${human(total)}</b>, mostly ${mostly}.` : `<b>${human(total)}</b> so far.`}</div>
+    <div class="phasebar">${bar}</div>
+    <ul class="steps">${li}</ul>
+    <details${$("#story details[open]") ? " open" : ""}><summary>Every step, in real milliseconds (${fms(total)} ${done ? "in all" : "so far"})</summary><ul class="steps fine">${detail}</ul></details>`}`;
+  $("#story").classList.add("on");
+  if (html === lastStory) return;
+  lastStory = html;
+  $("#story").innerHTML = html;
+  $("#story .x").onclick = () => { sel = null; $("#story").classList.remove("on"); draw(); };
+  for (const a of $("#story").querySelectorAll("a[data-id]")) a.onclick = () => { sel = D.byId.get(+a.dataset.id); showStory(sel); draw(); };
+}
+
+/* ---------- loading ---------- */
+
+async function load(name) {
+  $("#what").textContent = "Loading " + name + "…";
+  const tr = await (await fetch("traces/" + encodeURIComponent(name))).json();
+  D = prepare(tr); T = 0; sel = null; hover = null; disp.clear(); setPlaying(false); lastNow = "";
+  setSpeed(D.meta.transfers <= 5 ? 1/1000 : 1/100);           // a handful of transfers: 1 ms lasts 1 s
+  if (D.ts.length === 1) sel = D.ts[0];
+  $("#pick").value = name;
+  $("#story").classList.remove("on");
+  const m = D.meta, s = m.setup;
+  $("#mnext").style.display = D.moments.length ? "" : "none";
+  $("#prov").innerHTML = provenance(m);
+  $("#what").innerHTML = (s.servers > 1 ? `${s.servers} servers × ${s.workers} worker` : `${s.workers} worker`) +
+    ` · pool of ${s.pool} connections · ` + (D.sc.needs ? `a real recording where it happened` +
+    (D.sc.tries > 1 ? ` (try ${D.sc.tries})` : "") : "a real recording");
+  const q = new URLSearchParams(location.search);          // ?t=<ms> opens at that time, &sel=<id> on that transfer
+  if (q.get("trace") === name && q.get("t")) T = Math.min(D.duration, +q.get("t"));
+  if (q.get("trace") === name && q.get("sel")) sel = D.byId.get(+q.get("sel")) || null;
+  history.replaceState(null, "", "?trace=" + encodeURIComponent(name));
+  layout(); drawTimeline(); draw();
+  if (sel) showStory(sel);
+  if (q.get("trace") === name && q.get("m")) goMoment(+q.get("m") - 1);      // &m=2: open on key moment 2
+}
+// "Recorded today at 17:39 on commit 6242c8e (branch) · ✓ checked": what you watch is that run, on that code.
+function provenance(m) {
+  const esc = x => String(x).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+  const [d, hm] = m.recorded_at.split(" "), now = new Date();
+  const today = d === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const when = (today ? "today" : new Date(d + "T12:00").toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"})) + " at " + hm.slice(0, 5);
+  const c = m.code;
+  const code = !c ? "on code not noted (recorded before commits were kept)"
+    : `on commit <code>${esc(c.commit)}</code>${c.branch ? ` (${esc(c.branch)})` : ""}` +
+      (c.changes ? ` <abbr title="app/ or db/ had changes not committed yet: the commit alone is not the whole code that ran">+ changes not committed</abbr>` : "");
+  const ck = !m.check ? ""
+    : ` · <abbr class="${m.check.ok ? "ok" : "bad"}" title="${esc(m.check.report)}">${m.check.ok ? "✓ checked" : "✗ check failed"}</abbr>` +
+      (m.check.ok ? " against the database" : "");
+  return `Recorded ${when} ${code}${ck}`;
+}
+$("#again").onclick = async () => {
+  const name = $("#pick").value, id = D && D.sc.id, btn = $("#again"), err = $("#againErr");
+  if (!id) return;
+  setPlaying(false);
+  btn.disabled = true; btn.textContent = "Recording on your code…"; err.hidden = true;
+  $("#prov").textContent = "Starting real API servers, sending the transfers, checking against Postgres…";
+  try {
+    const r = await fetch("record/" + encodeURIComponent(id), {method: "POST"});
+    const res = r.ok ? await r.json() : {ok: false, output: (await r.json().catch(() => ({}))).detail || r.statusText};
+    await load(name);
+    if (res.ok) setPlaying(true);
+    else { err.textContent = "Recording failed, the last good recording is shown.\n" + res.output; err.hidden = false; }
+  } finally { btn.disabled = false; btn.textContent = "↻ Record again on my code"; }
+};
+// The small cases of scenarios.py, in order. The big runs live on the races page (/race).
+(async () => {
+  const cases = (await (await fetch("traces")).json()).filter(t => t.case).sort((a, b) => a.case - b.case);
+  if (!cases.length) { $("#what").textContent = "No recording yet: python -m scripts.live.record --scenario all"; return; }
+  $("#pick").innerHTML = cases.map(t => `<option value="${t.name}">${t.case} · ${t.workload}</option>`).join("");
+  $("#pick").onchange = () => load($("#pick").value);
+  const want = new URLSearchParams(location.search).get("trace");
+  load(cases.some(t => t.name === want) ? want : cases[0].name);
+})();
+</script>
+</body>
+</html>
