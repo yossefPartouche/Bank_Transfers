@@ -53,12 +53,11 @@ Then:
 python -m scripts.00_basics         # the product end to end
 python -m scripts.chaos.run_all     # every chaos script + a scoreboard (API on :8000)
 pytest                              # validation tests
-python -m scripts.live              # live view on http://localhost:8050
+uv run python -m scripts.live.replay  # live replay on http://localhost:8070
 ```
 
-The live view starts its own servers and pushes real transfers through our API while showing
-what Postgres sees: every worker, its pool connections, who waits for a lock, 503s, invariants.
-It has one-click experiments for each step.
+The live replay plays back real recordings of our API, step by step: small cases (a crash, a lock
+wait, a double click…) and races between setups. See [scripts/live/README.md](scripts/live/README.md).
 
 ## API
 
@@ -99,7 +98,8 @@ The `bank` account (`is_system`) is the only one allowed below 0: it funds every
 ```
 app/            FastAPI app: routes/, services/ (the SQL), db.py (pool), errors.py
 db/schema.sql   accounts, transfers, ledger_entries
-scripts/        reset_db, seed, 00_basics, live view
+scripts/        reset_db, seed, 00_basics
+scripts/live/   live replay: record real runs, watch them step by step
 scripts/chaos/  one script per step, run_all.py
 tests/          checker.py (invariants), API validation tests
 docs/decisions/ why we chose what we chose
