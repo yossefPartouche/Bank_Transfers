@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scale · Bank transfers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Two real recordings race on one clock. Guess first (the question card), then watch: each lane shows
+   where its transfers are right now (piles of dots) and how many are done. Same colors as page.html. */
+:root{
+  --bg:#f4f6f9;--panel:#ffffff;--ink:#121b24;--mute:#5d6977;--line:#d9e0e7;--soft:#edf1f5;
+  --accent:#2457d6;--accent-t:#dbe5fb;--wait:#c98a00;--wait-t:#fff1cc;--ok:#17804a;--ok-t:#dcf1e5;--bad:#c8312b;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1217;--panel:#151c23;--ink:#e6ecf2;--mute:#98a5b3;--line:#29343f;--soft:#1b242d;
+  --accent:#7ea3ff;--accent-t:#1f2f52;--wait:#f0c24b;--wait-t:#3a2f12;--ok:#43c383;--ok-t:#15301f;--bad:#ff6d62;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:17px;margin:0;font-weight:700}
+header a{color:var(--accent);margin-left:auto;font-weight:600;text-decoration:none}
+select{font:500 13.5px var(--sans);background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:520px}
+#card{margin:12px 18px 0;background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;padding:12px 16px}
+#card .q{font-size:17px;font-weight:600;margin-bottom:10px}
+#card .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#card .row span{color:var(--mute);margin-right:4px}
+#card.ended{border-left-color:var(--ok)}
+#card .res{font-size:16px;margin-bottom:4px}
+#card .why{color:var(--ink)}
+button.b{font:600 14px var(--sans);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:7px 14px;cursor:pointer}
+button.b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.b.guess{border-color:var(--accent);color:var(--accent)}
+button.b.guess:hover{background:var(--accent-t)}
+#lanes{overflow:auto;padding:12px 18px;display:grid;gap:12px;grid-auto-rows:minmax(240px,320px)}
+.lane{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px 12px;display:flex;flex-direction:column}
+.lane h2{margin:0 0 4px;font-size:16px;display:flex;gap:12px;align-items:baseline}
+.chips{display:flex;flex-wrap:wrap;gap:6px;font-weight:500}
+.chips span{font:500 12.5px var(--sans);color:var(--mute);background:var(--soft);border:1px solid var(--line);border-radius:20px;padding:1px 10px}
+.chips span.diff{color:var(--accent);background:var(--accent-t);border-color:var(--accent);font-weight:700}
+.lane h2 .flag{margin-left:auto;font:700 13px var(--sans);color:var(--ok)}
+.lane canvas{display:block;width:100%;flex:1 1 0;min-height:140px}
+.lane h2 .flag small{font:500 12.5px var(--sans);color:var(--mute);margin-left:6px}
+.done{position:relative;height:26px;background:var(--soft);border-radius:7px;overflow:hidden;margin-top:6px}
+.done i{position:absolute;inset:0 auto 0 0;background:var(--ok-t);border-right:2px solid var(--ok)}
+.done span{position:absolute;inset:0;display:flex;align-items:center;padding:0 10px;font:600 13px var(--sans)}
+.done b{font:600 13px var(--mono);margin-right:6px}
+footer{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);background:var(--panel)}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:7px 10px;font:600 13px var(--sans);color:var(--mute);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+#clock{font:500 13px var(--mono);color:var(--mute);white-space:nowrap;min-width:130px;text-align:right}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Scale</h1>
+  <select id="pick" aria-label="Question"></select>
+  <a href="/">How it works →</a>
+</header>
+<div id="card" aria-live="polite"></div>
+<div id="lanes"></div>
+<footer>
+  <button class="b primary" id="play">Play</button>
+  <div class="seg" id="speeds" role="group" aria-label="Speed"></div>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time">
+  <span id="clock"></span>
+</footer>
+<script>
+const $ = s => document.querySelector(s);
+const SPEEDS = [[1/10, "×1/10"], [1/3, "×1/3"], [1, "×1 real"]];
+const SAME = 0.15;          // within 15 %: "about the same" (repeated runs of one setup differ by up to ~13 %)
+let R = null, lanes = [], T = 0, END = 1, playing = false, speed = 1/10, guess = null, last = 0, C = {};
+
+function readColors() {
+  const s = getComputedStyle(document.documentElement);
+  for (const n of ["ink", "mute", "line", "soft", "accent", "accent-t", "wait", "ok", "panel"]) C[n] = s.getPropertyValue("--" + n).trim();
+}
+readColors();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); });
+
+/* ---------- a recording, reduced to what a lane shows ---------- */
+
+function prepare(tr) {
+  const off = Math.min(...tr.transfers.map(x => x.events[0][0])) - 0.3;
+  const W = [...tr.workers].sort((a, b) => a.port - b.port || a.worker - b.worker).map(w => w.port + "-" + w.worker);
+  const people = tr.meta.people || {}, grants = [];
+  const ts = tr.transfers.map(x => {
+    const ev = x.events.map(e => [e[0] - off, e[1], e[2]]);
+    const first = k => (ev.find(e => e[1] === k) || [])[0];
+    const o = { w: W.indexOf(x.port + "-" + x.pid), send: first("send"), arrive: first("arrive"), thread: first("thread"),
+                threadEnd: first("thread_end"), cw: first("conn_wait"), cg: first("conn_got"), answer: first("answer"), locks: [] };
+    const commitEnd = (ev.findLast(e => e[1] === "commit_end" || e[1] === "rollback_end") || [])[0];
+    for (let i = 0; i < ev.length; i++) if (ev[i][1] === "sql" && ev[i][2].op === "lock")
+      grants.push({ o, acct: ev[i][2].acct, s: ev[i][0], e: ev.slice(i).find(e => e[1] === "sql_end")[0], free: commitEnd ?? Infinity });
+    return o;
+  });
+  // A real row wait: asked for a row that the transfer granted just before still held (not yet
+  // committed), until that commit. A slow lock statement with nobody ahead is not a row wait.
+  const byAcct = new Map(), waited = new Map();
+  for (const g of grants) (byAcct.get(g.acct) || byAcct.set(g.acct, []).get(g.acct)).push(g);
+  for (const [acct, gs] of byAcct) {
+    gs.sort((a, b) => a.e - b.e);
+    for (let i = 1; i < gs.length; i++) if (gs[i - 1].free > gs[i].s) {
+      gs[i].o.locks.push([gs[i].s, Math.min(gs[i].e, gs[i - 1].free)]);
+      waited.set(acct, (waited.get(acct) || 0) + 1);
+    }
+  }
+  // the row most transfers waited for, if it is one row's story (Alice)
+  const [hot, n] = [...waited].sort((a, b) => b[1] - a[1])[0] || [null, 0];
+  const rowName = hot != null && n > 0.2 * ts.length && people[hot] ? `${people[hot]}'s row` : "a row";
+  const answers = ts.map(o => o.answer).filter(t => t != null).sort((a, b) => a - b);
+  // the setup, as chips: what differs between the two lanes is what the question tests
+  const m = tr.meta, st = m.setup, maxConn = tr.db.max_connections, allowed = st.servers * st.workers * st.pool;
+  const who = { everyday: `${m.accounts.count.toLocaleString("en")} accounts, random pairs`, hot: "everyone pays Alice" }[m.workload] || m.workload_label;
+  const chips = [`${m.clients} phones`, who,
+    (st.servers > 1 ? `${st.servers} servers × ` : "") + `${st.workers} worker${st.workers > 1 ? "s" : ""}`,
+    `pool of ${st.pool} per worker`];
+  if (allowed > maxConn) chips.push(`up to ${allowed} connections, Postgres accepts ${maxConn}`);
+  const conns = new Set(tr.transfers.flatMap(x => x.events.filter(e => e[1] === "conn_got").map(e => e[2].pg))).size;
+  // time spent in each place, summed over transfers, divided by the run's duration = how many were
+  // there on average (the same definitions as where())
+  const end = answers.at(-1), sum = { thread: 0, conn: 0, row: 0 }, work = new Array(W.length).fill(0);
+  for (const o of ts) {
+    if (o.arrive == null || o.thread == null) continue;
+    sum.thread += o.thread - o.arrive;
+    const conn = o.cw != null && o.cg != null ? o.cg - o.cw : 0, row = o.locks.reduce((a, [s, e]) => a + e - s, 0);
+    sum.conn += conn; sum.row += row;
+    work[Math.max(0, o.w)] += (o.threadEnd ?? o.thread) - o.thread - conn - row;
+  }
+  const avg = { thread: Math.round(sum.thread / end), conn: Math.round(sum.conn / end), row: Math.round(sum.row / end),
+                work: work.map(v => Math.round(v / end)) };
+  return { ts, workers: W.length, rowName, answers, end, avg, total: ts.length, chips, conns,
+           refused: tr.db.refused_connections, failed: tr.transfers.filter(x => x.code !== 201 && x.code !== 422).length };
+}
+
+// Where a transfer is at time t: thread (waits for a thread), conn (waits for a connection),
+// row (waits for a row another transfer holds), work (in its thread: Python, SQL, or waiting for
+// its turn to run Python), or null (travelling, not yet sent, done).
+function where(o, t) {
+  if (o.arrive == null || t < o.arrive || o.answer == null || t >= o.answer) return null;
+  if (o.thread == null || t < o.thread) return "thread";
+  if (t >= (o.threadEnd ?? Infinity)) return null;
+  if (o.cw != null && t >= o.cw && t < (o.cg ?? Infinity)) return "conn";
+  for (const [s, e] of o.locks) if (t >= s && t < e) return "row";
+  return "work";
+}
+
+/* ---------- drawing a lane ---------- */
+
+let CELL = 9;                                       // dot spacing, from the lane's height
+function pile(ctx, x, y, w, h, n, color) {         // n dots in a grid, "+k" when they do not fit
+  const cell = CELL, cols = Math.max(1, Math.floor(w / cell)), rows = Math.max(1, Math.floor(h / cell)), fit = cols * rows;
+  const shown = n > fit ? fit - 1 : n;
+  ctx.fillStyle = color;
+  for (let i = 0; i < shown; i++) {
+    ctx.beginPath(); ctx.arc(x + (i % cols) * cell + cell / 2, y + Math.floor(i / cols) * cell + cell / 2, cell * 0.37, 0, Math.PI * 2); ctx.fill();
+  }
+  if (n > shown) text(ctx, `+${n - shown}`, x + (shown % cols) * cell, y + Math.floor(shown / cols) * cell + 4, 11, 600, C.mute);
+}
+function text(ctx, s, x, y, size, weight, color, align = "left") {
+  ctx.font = `${weight} ${size}px IBM Plex Sans, system-ui, sans-serif`; ctx.fillStyle = color;
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillText(s, x, y);
+}
+
+function drawLane(L) {
+  const cv = L.canvas, ctx = cv.getContext("2d"), dpr = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
+  CELL = r.height > 230 ? 12 : 9;
+  // Racing: where each transfer is now. Finished: the average over the race (how many, on average,
+  // were in each place), so the end still shows where the time went.
+  const fin = T >= L.d.end, avg = L.d.avg;
+  const n = fin ? { thread: avg.thread, conn: avg.conn, row: avg.row } : { thread: 0, conn: 0, row: 0 };
+  const work = fin ? avg.work.slice() : new Array(L.d.workers).fill(0);
+  if (!fin) for (const o of L.d.ts) { const s = where(o, T); if (s === "work") work[Math.max(0, o.w)]++; else if (s) n[s]++; }
+  const show = v => fin ? "≈ " + v : String(v);
+  // zones, left to right as a transfer goes: thread queue · workers · connection queue · row queue
+  const gap = 14, W = r.width - 3 * gap, f = [0.17, 0.4, 0.2, 0.23].map(k => k * W), H = r.height;
+  let x = 0;
+  const zone = (w, title, count, color, body) => {
+    ctx.fillStyle = C.soft; ctx.beginPath(); ctx.roundRect(x, 0, w, H, 9); ctx.fill();
+    text(ctx, title, x + 10, 14, 12, 600, C.mute);
+    if (count != null) text(ctx, show(count), x + w - 10, 14, 15, 700, count ? color : C.mute, "right");
+    body(x, w); x += w + gap;
+  };
+  zone(f[0], "wait for a thread", n.thread, C.wait, (x0, w) => pile(ctx, x0 + 10, 30, w - 20, H - 40, n.thread, C.wait));
+  zone(f[1], `inside the worker${L.d.workers > 1 ? "s" : ""} (Python + SQL)`, work.reduce((a, b) => a + b, 0), C.accent, (x0, w) => {
+    const k = L.d.workers, bw = (w - 20 - (k - 1) * 8) / k;
+    for (let i = 0; i < k; i++) {
+      const bx = x0 + 10 + i * (bw + 8);
+      ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(bx, 28, bw, H - 36, 7);
+      ctx.fillStyle = C.panel; ctx.fill(); ctx.stroke();
+      text(ctx, `worker ${i + 1}`, bx + 7, 40, 11, 600, C.ink);
+      pile(ctx, bx + 7, 52, bw - 14, H - 68, work[i], C.accent);
+    }
+  });
+  zone(f[2], "wait for a connection", n.conn, C.wait, (x0, w) => pile(ctx, x0 + 10, 30, w - 20, H - 40, n.conn, C.wait));
+  zone(f[3], `🔒 wait for ${L.d.rowName}`, n.row, C.wait, (x0, w) => pile(ctx, x0 + 10, 30, w - 20, H - 40, n.row, C.wait));
+  // done bar
+  const done = upper(L.d.answers, T);
+  L.bar.style.width = (done / L.d.total * 100) + "%";
+  L.txt.innerHTML = `<b>${done.toLocaleString("en")}</b> of ${L.d.total.toLocaleString("en")} done` +
+    (fin ? ` · all done in ${(L.d.end / 1000).toFixed(2)} s: ${rate(L.d)} per second · ${L.d.conns} connections used` +
+           (L.d.refused ? ` · Postgres refused ${L.d.refused} new ones` : "") + (L.d.failed ? ` · ${L.d.failed} failed` : "") : "");
+}
+function upper(a, t) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; a[m] <= t ? lo = m + 1 : hi = m; } return lo; }
+const rate = d => Math.round(d.total / d.end * 1000).toLocaleString("en");
+
+/* ---------- the question card: guess, then the answer ---------- */
+
+function outcome() {                     // index of the winner, or -1 for "about the same"
+  const [a, b] = lanes.map(L => L.d.end);
+  return Math.abs(a - b) / Math.max(a, b) < SAME ? -1 : a < b ? 0 : 1;
+}
+function card() {
+  const el = $("#card"), ended = T >= END;
+  el.className = ended ? "ended" : "";
+  if (!ended) {
+    el.innerHTML = `<div class="q">${R.question}</div><div class="row">` + (guess == null
+      ? `<span>Your guess, then the race starts:</span>` + R.lanes.map(([l], i) => `<button class="b guess" data-g="${i}">${l} first</button>`).join("") +
+        `<button class="b guess" data-g="-1">About the same</button>`
+      : `<span>Your guess: <b>${guess < 0 ? "about the same" : R.lanes[guess][0] + " first"}</b>. Watch where the dots pile up.</span>`) + `</div>`;
+    for (const b of el.querySelectorAll("[data-g]")) b.onclick = () => { guess = +b.dataset.g; setPlaying(true); card(); };
+    return;
+  }
+  const w = outcome(), fill = s => s.replace(/\{(rate|time)(\d)\}/g, (_, k, i) =>
+    k === "rate" ? rate(lanes[i].d) : (lanes[i].d.end / 1000).toFixed(2));
+  const res = w < 0 ? `About the same: ${lanes.map(L => `${L.label} ${(L.d.end / 1000).toFixed(2)} s`).join(", ")} ` +
+      `<small style="font-weight:400;color:var(--mute)">(the same setup, recorded again, varies by up to ~13 %)</small>.`
+    : `${lanes[w].label} finished first: ${(lanes[w].d.end / 1000).toFixed(2)} s against ${(lanes[1 - w].d.end / 1000).toFixed(2)} s.`;
+  const verdict = guess == null ? "" : guess === w ? " You guessed right." : " Not what you guessed.";
+  el.innerHTML = `<div class="res"><b>${res}</b>${verdict}</div><div class="why">${fill(R.why)}</div>`;
+}
+
+/* ---------- playback ---------- */
+
+function draw() {
+  for (const L of lanes) drawLane(L);
+  for (const [i, L] of lanes.entries()) L.flag.innerHTML = T < L.d.end ? "" :
+    (T >= END && outcome() === i ? "finished first" : "") + `<small>dots: how many waited there on average</small>`;
+  $("#scrub").value = Math.round(T / END * 1000);
+  $("#clock").textContent = `${(T / 1000).toFixed(3)} s of ${(END / 1000).toFixed(2)} s`;
+}
+function frame(ts) {
+  if (playing) {
+    T = Math.min(END, T + Math.min(100, ts - last) * speed);
+    if (T >= END) { setPlaying(false); card(); }
+    draw();
+  }
+  last = ts; requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+function setPlaying(p) {
+  if (p && T >= END) { T = 0; card(); }
+  playing = p; $("#play").textContent = p ? "Pause" : T > 0 && T < END ? "Continue" : T >= END ? "Race again" : "Play";
+}
+$("#play").onclick = () => setPlaying(!playing);
+$("#scrub").oninput = () => { T = $("#scrub").value / 1000 * END; draw(); card(); };
+$("#speeds").innerHTML = SPEEDS.map(([v, l], i) => `<button data-i="${i}" aria-pressed="${v === speed}">${l}</button>`).join("");
+$("#speeds").onclick = e => { const b = e.target.closest("button"); if (!b) return; speed = SPEEDS[b.dataset.i][0];
+  for (const x of $("#speeds").children) x.setAttribute("aria-pressed", x === b); };
+addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "SELECT") { e.preventDefault(); setPlaying(!playing); } });
+new ResizeObserver(() => draw()).observe($("#lanes"));
+
+async function load(r) {
+  R = r; setPlaying(false); T = 0; guess = null; $("#card").innerHTML = "Loading the two recordings…";
+  const trs = await Promise.all(r.lanes.map(([, f]) => fetch("traces/" + encodeURIComponent(f)).then(x => x.json())));
+  $("#lanes").innerHTML = r.lanes.map(([l, f], i) => `<section class="lane"><h2>${l}<span class="chips" title="${f}"></span><span class="flag"></span></h2>
+    <canvas aria-label="Where the transfers of '${l}' are"></canvas><div class="done"><i></i><span></span></div></section>`).join("");
+  lanes = [...document.querySelectorAll(".lane")].map((el, i) => ({ label: r.lanes[i][0], d: prepare(trs[i]), canvas: el.querySelector("canvas"),
+    bar: el.querySelector(".done i"), txt: el.querySelector(".done span"), flag: el.querySelector(".flag") }));
+  END = Math.max(...lanes.map(L => L.d.end));
+  for (const L of lanes) L.flag.previousElementSibling.innerHTML = L.d.chips.map(c =>
+    `<span class="${lanes.every(o => o.d.chips.includes(c)) ? "" : "diff"}">${c}</span>`).join("");
+  const q = new URLSearchParams(location.search);              // ?q=…&t=<ms>: open at that time (screenshots)
+  if (q.get("q") === r.id && q.get("t") != null) T = Math.min(END, +q.get("t"));
+  history.replaceState(null, "", "?q=" + r.id);
+  card(); draw();
+}
+(async () => {
+  const races = await (await fetch("races")).json();
+  if (!races.length) { $("#card").textContent = "No race yet: their recordings are missing in traces/."; return; }
+  $("#pick").innerHTML = races.map((r, i) => `<option value="${i}">${i + 1} · ${r.title}</option>`).join("");
+  $("#pick").onchange = () => load(races[$("#pick").value]);
+  const want = races.findIndex(r => r.id === new URLSearchParams(location.search).get("q"));
+  $("#pick").value = Math.max(0, want);
+  load(races[Math.max(0, want)]);
+})();
+</script>
+</body>
+</html>
