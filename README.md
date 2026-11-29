@@ -23,8 +23,6 @@ Each step is a chaos script that reproduces a real bug, the fix, and the same sc
 
 ## Run it
 
-## Setup
-
 Requires [uv](https://docs.astral.sh/uv/) (`brew install uv`) and Docker.
 
 ```bash
@@ -47,13 +45,12 @@ uv run python -m scripts.chaos.run_all       # every chaos script (API must be r
 ```
 
 After every `git pull`: `uv sync --locked`. To add a package: `uv add <package>`.
-Then:
+
+See it work:
 
 ```bash
-python -m scripts.00_basics         # the product end to end
-python -m scripts.chaos.run_all     # every chaos script + a scoreboard (API on :8000)
-pytest                              # validation tests
-uv run python -m scripts.live.replay  # live replay on http://localhost:8070
+uv run python -m scripts.00_basics      # the product end to end (API must be running)
+uv run python -m scripts.live.replay    # live replay on http://localhost:8070
 ```
 
 The live replay plays back real recordings of our API, step by step: small cases (a crash, a lock
